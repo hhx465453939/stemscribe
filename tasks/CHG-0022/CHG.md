@@ -43,7 +43,7 @@
 - 当前树：`rg` 五类串 0；`redact-scan`/`secrets-scan` 0。
 - 全历史：`git log --all -S'<串>'` 0。
 - 构建：`go build/vet/lint/test -race`、前端 `typecheck/lint/build`、contract/i18n/contrast 全绿。
-- 远端：`main 41e7ce1`；tags `v0.1.0`（指向 41e7ce1）+ `runtime-v1.9.5`（974b544）；`v0.1.0` 已发布（Latest），资产 4 个。
+- 远端：release tag `v0.1.0` → `41e7ce1`（release 构建自该 commit；后续 docs commit 不改变 release）；runtime tag `runtime-v1.9.5` → `974b544`；`v0.1.0` 已发布（Latest），资产 4 个。
 - 资产校验：GitHub 资产 digest 与 `SHA256SUMS.txt` 全部一致；`SHA256SUMS.txt` 自身 sha256 `03accf99…`。
 
 ## 遗留
