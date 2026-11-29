@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/hhx465453939/stemscribe/internal/engine"
@@ -673,6 +674,14 @@ func ParamsFromMap(m map[string]string) (engine.WhisperParams, error) {
 				return p, err
 			}
 			p.MaxLen = n
+		case "max_context":
+			// 0 is the anti-loop default; -1 means "upstream engine default". Signed
+			// because atoi only accepts digits.
+			n, err := strconv.Atoi(v)
+			if err != nil || n < -1 || n > 4096 {
+				return p, &UnknownParam{Key: "max_context must be an integer in -1..4096"}
+			}
+			p.MaxContext = n
 		case "split_on_word":
 			p.SplitOnWord = v == "true"
 		case "initial_prompt":

@@ -317,3 +317,21 @@ func testHasFlagValue(args []string, flag, want string) bool {
 	}
 	return false
 }
+
+func TestArgsMaxContext(t *testing.T) {
+	p := Defaults()
+	if p.MaxContext != 0 {
+		t.Fatalf("default max_context = %d, want 0 (anti-loop)", p.MaxContext)
+	}
+	if !testHasFlagValue(p.Args(), "-mc", "0") {
+		t.Fatalf("default args must explicitly send -mc 0, got %v", p.Args())
+	}
+	p.MaxContext = -1
+	if testHasArg(p.Args(), "-mc") {
+		t.Fatalf("-mc -1 must be omitted (upstream default), got %v", p.Args())
+	}
+	p.MaxContext = 4
+	if !testHasFlagValue(p.Args(), "-mc", "4") {
+		t.Fatalf("max_context=4 must send -mc 4, got %v", p.Args())
+	}
+}

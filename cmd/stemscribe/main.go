@@ -11,7 +11,7 @@ import (
 )
 
 // version is stamped at build time via -ldflags "-X main.version=..."
-var version = "0.1.0"
+var version = "0.1.1"
 
 func main() {
 	// No arguments means "a human double-clicked this": open the app. Previously

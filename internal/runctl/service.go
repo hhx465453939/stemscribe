@@ -185,6 +185,7 @@ func (s *Service) execute(ctx context.Context, id string, o Options) {
 				At:    ev.TS,
 				Stage: ev.Stage,
 				Kind:  ev.Kind,
+				Code:  ev.Code,
 				Note:  ev.Note,
 			})
 		}

@@ -28,7 +28,7 @@ import (
 )
 
 // version is stamped at build time via -ldflags "-X main.version=..."
-var version = "0.1.0"
+var version = "0.1.1"
 
 // App is the binding surface exposed to the UI as window.go.main.App.
 type App struct {

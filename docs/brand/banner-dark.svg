@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <rect width="1280" height="640" fill="#0a0b0d"/>
+
+  <g stroke="#e9e6e0" stroke-opacity="0.06" stroke-width="1">
+    <path d="M80 80V560M173.3 80V560M266.7 80V560M360 80V560M453.3 80V560M546.7 80V560M640 80V560M733.3 80V560M826.7 80V560M920 80V560M1013.3 80V560M1106.7 80V560M1200 80V560M80 80H1200M80 560H1200"/>
+  </g>
+  <path d="M80 392H1200" stroke="#e9e6e0" stroke-opacity="0.12" stroke-width="1"/>
+
+  <g transform="translate(80,150) scale(0.22)">
+    <rect x="240" y="260" width="26" height="504" fill="#c9a227"/>
+    <path d="M780 308 C780 222 628 196 522 238 C416 280 406 392 504 436 C602 480 766 476 784 566 C802 656 654 724 532 702 C452 688 408 648 388 606"
+          fill="none" stroke="#e9e6e0" stroke-width="76" stroke-linecap="butt" stroke-linejoin="miter"/>
+  </g>
+
+  <text x="280" y="262" fill="#e9e6e0" font-family="Arial, Helvetica, 'Segoe UI', sans-serif" font-size="64" font-weight="700" letter-spacing="-2">STEMSCRIBE</text>
+  <text x="282" y="304" fill="#c9a227" font-family="'Cascadia Mono', Consolas, 'Courier New', monospace" font-size="13" letter-spacing="4">LOCAL-FIRST TRANSCRIPTION</text>
+  <text x="280" y="346" fill="#9aa0a6" font-family="Arial, Helvetica, 'Segoe UI', sans-serif" font-size="19">video → audio → text → polish</text>
+
+  <text x="80" y="566" fill="#7d848c" font-family="'Cascadia Mono', Consolas, 'Courier New', monospace" font-size="11" letter-spacing="2">NOTHING LEAVES THIS MACHINE</text>
+  <text x="1200" y="566" fill="#7d848c" text-anchor="end" font-family="'Cascadia Mono', Consolas, 'Courier New', monospace" font-size="11" letter-spacing="2">LOCAL · GPU · REPRODUCIBLE</text>
+
+  <g fill="#e9e6e0" fill-opacity="0.28">
+    <rect x="733.3" y="314" width="6" height="36"/>
+    <rect x="756.6" y="288" width="6" height="62"/>
+    <rect x="779.9" y="322" width="6" height="28"/>
+    <rect x="803.2" y="272" width="6" height="78"/>
+    <rect x="826.5" y="300" width="6" height="50"/>
+    <rect x="849.8" y="242" width="6" height="108"/>
+    <rect x="873.1" y="282" width="6" height="68"/>
+    <rect x="896.4" y="214" width="6" height="136"/>
+    <rect x="919.7" y="262" width="6" height="88"/>
+    <rect x="966.3" y="238" width="6" height="112"/>
+    <rect x="989.6" y="284" width="6" height="66"/>
+    <rect x="1012.9" y="208" width="6" height="142"/>
+    <rect x="1036.2" y="256" width="6" height="94"/>
+    <rect x="1059.5" y="296" width="6" height="54"/>
+    <rect x="1082.8" y="230" width="6" height="120"/>
+    <rect x="1106.1" y="274" width="6" height="76"/>
+    <rect x="1129.4" y="308" width="6" height="42"/>
+    <rect x="1152.7" y="252" width="6" height="98"/>
+    <rect x="1176" y="292" width="6" height="58"/>
+  </g>
+  <rect x="943" y="194" width="6" height="156" fill="#c9a227"/>
+  <path d="M733.3 350H1200" stroke="#e9e6e0" stroke-opacity="0.16" stroke-width="1"/>
+
+  <text x="733.3" y="384" fill="#7d848c" font-family="'Cascadia Mono', Consolas, 'Courier New', monospace" font-size="10" letter-spacing="3">AUDIO</text>
+  <text x="1200" y="384" fill="#7d848c" text-anchor="end" font-family="'Cascadia Mono', Consolas, 'Courier New', monospace" font-size="10" letter-spacing="3">TEXT</text>
+</svg>

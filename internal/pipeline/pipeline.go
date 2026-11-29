@@ -7,8 +7,10 @@ package pipeline
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -308,7 +310,98 @@ func (r *Runner) Run(ctx context.Context, req Request) (Result, error) {
 		emit(Event{Kind: "stage.end", Stage: string(stage), OK: &ok})
 		res.Completed = append(res.Completed, stage)
 	}
+
+	// The transcript is a promise about the whole episode. If it stops far short of
+	// the audio, say so: the previous behaviour silently shipped a 1-minute transcript
+	// for a 9-minute lecture because a whisper repetition loop was folded away.
+	checkCoverage(srcAudio, fallbackAudio, transcriptPath, emit)
 	return res, nil
+}
+
+// checkCoverage warns when the transcript ends well before the audio does.
+//
+// It is deliberately a warning, not a failure: the transcript and subtitles are
+// still usable for the covered range, and a trailing silence/music section must not
+// turn a working run into a failed one. The threshold is 80% so ordinary trailing
+// silence does not cry wolf.
+func checkCoverage(primaryAudio, fallbackAudio, transcriptPath string, emit Emitter) {
+	audio := primaryAudio
+	if _, err := os.Stat(audio); err != nil {
+		audio = fallbackAudio
+	}
+	duration := wavDurationMS(audio)
+	if duration <= 0 {
+		return
+	}
+	segs, err := ReadTranscript(transcriptPath)
+	if err != nil || len(segs) == 0 {
+		return
+	}
+	last := segs[len(segs)-1].EndMS
+	if last*100 >= duration*80 {
+		return
+	}
+	coverage := last * 100 / duration
+	emit(Event{Kind: "stage.warn", Stage: string(store.StageAlign), Code: "TRANSCRIPT_INCOMPLETE",
+		Note: fmt.Sprintf("last=%dms audio=%dms coverage=%d%%", last, duration, coverage)})
+}
+
+// wavDurationMS reads a PCM RIFF/WAVE duration without loading the samples.
+//
+// Returns 0 for a missing/corrupt/unsupported file: the caller then skips the
+// coverage warning rather than inventing a duration.
+func wavDurationMS(path string) int {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer func() { _ = f.Close() }()
+
+	var riff [12]byte
+	if _, err = io.ReadFull(f, riff[:]); err != nil {
+		return 0
+	}
+	if string(riff[0:4]) != "RIFF" || string(riff[8:12]) != "WAVE" {
+		return 0
+	}
+
+	var byteRate, dataSize uint32
+	for {
+		var hdr [8]byte
+		if _, err = io.ReadFull(f, hdr[:]); err != nil {
+			break
+		}
+		id := string(hdr[0:4])
+		size := binary.LittleEndian.Uint32(hdr[4:8])
+		switch id {
+		case "fmt ":
+			buf := make([]byte, size)
+			if _, err = io.ReadFull(f, buf); err != nil {
+				return 0
+			}
+			if len(buf) >= 12 {
+				byteRate = binary.LittleEndian.Uint32(buf[8:12])
+			}
+		case "data":
+			dataSize = size
+		default:
+			if _, err = f.Seek(int64(size), io.SeekCurrent); err != nil {
+				return 0
+			}
+		}
+		if size%2 == 1 {
+			if _, err = f.Seek(1, io.SeekCurrent); err != nil {
+				return 0
+			}
+		}
+		if id == "data" {
+			break
+		}
+	}
+	if byteRate == 0 || dataSize == 0 {
+		return 0
+	}
+	return int(uint64(dataSize) * 1000 / uint64(byteRate))
 }
 
 func stageEnabled(s store.Stage, req Request) bool {

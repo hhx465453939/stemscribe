@@ -163,6 +163,7 @@ for stage in DAG:
 | `LLM_AUTH` | key 无效 | 不重试，跳过润色继续导出 | 「润色未完成（API Key 无效），逐字稿已保存」 |
 | `LLM_TIMEOUT` | 超时 | 退避重试 2 次（流式可续） | 「润色超时，已保留未润色稿」 |
 | `LLM_CONTEXT_EXCEEDED` | 超上下文 | **自动分块**（按锚点均分，逐块润色后合并） | 「文本超出上下文，已分 3 块处理」 |
+| `TRANSCRIPT_INCOMPLETE` | 转写末段 < 音频 80% | 不失败；`stage.warn` + 队列/UI 提示 `last/audio/coverage` | 「逐字稿覆盖不完整（转写提前结束）；请查看运行日志」 |
 | `CFG_INVALID` | 配置非法 | 不执行 | 「工作目录不可写」 |
 
 **铁律**：润色失败**不得**导致整集失败——逐字稿必须先落盘，润色是增值层。
@@ -175,6 +176,12 @@ for stage in DAG:
 - 换 provider/model/prompt 只改 `stageParams["polish"]`，resume 只重跑润色，不重跑分离/转写。提示词正文与版本都进哈希：改一个字也会重跑。
 - 提示词默认是 owner 提供的编审模板（`internal/polish/default_prompt.md`，1768 tokens）；anchored 模式在其后追加锚点硬契约，避免模板的 OutputFormat 把整篇写成报告。
 - 独立工作台（`/polish`）复用 `internal/polish`，但不占 GPU 队列、不写 bundle。
+
+**CHG-0024 落地（长音频截断）**：
+
+- whisper 默认 `-mc 0`（关闭上下文携带），避免长讲座在局部静音/音乐后进入重复幻觉循环；高级用户可在参数页改回 `-1`。
+- 转写后比较末段 `end_ms` 与音频时长；低于 80% 时发 `TRANSCRIPT_INCOMPLETE`，不失败整集，但队列/UI 必须可见。
+- `wavDurationMS` 直接读 PCM RIFF 头，不依赖 ffprobe。
 
 ### 6.1 停止（canceled ≠ failed，CHG-0016）
 

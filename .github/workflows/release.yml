@@ -154,6 +154,11 @@ jobs:
             dist/stemscribe-cli.exe
             dist/*.zip
             dist/SHA256SUMS.txt
+            docs/images/brand-banner-dark.png
+            docs/images/brand-banner-light.png
+            docs/images/brand-icon-dark.png
+            docs/images/brand-icon-light.png
+            docs/images/stemscribe.ico
           body: |
             Windows x64 portable build.
 

@@ -123,7 +123,7 @@ func Defaults() WhisperParams {
 		LogprobThold:  -1.00,
 		NoSpeechThold: 0.60,
 		WordThold:     0.01,
-		MaxContext:    -1,
+		MaxContext:    0,
 		VADThreshold:  0.50,
 		VADMinSpeech:  250,
 		VADMinSilence: 100,
@@ -167,8 +167,8 @@ func Specs() []ParamSpec {
 		{Key: "word_threshold", Flag: "-wt", Group: GroupThreshold, Kind: KindFloat, Def: 0.01, Min: 0, Max: 1,
 			Help: "Word timestamp probability threshold."},
 
-		{Key: "max_context", Flag: "-mc", Group: GroupSegmentation, Kind: KindInt, Def: -1, Min: -1, Max: 4096,
-			Help: "Text context tokens kept. -1 lets the engine decide."},
+		{Key: "max_context", Flag: "-mc", Group: GroupSegmentation, Kind: KindInt, Def: 0, Min: -1, Max: 4096,
+			Help: "Text context tokens kept. 0 disables carry-over (our anti-loop default); -1 lets the engine decide."},
 		{Key: "max_len", Flag: "-ml", Group: GroupSegmentation, Kind: KindInt, Def: 0, Min: 0, Max: 1000,
 			Unit: "chars", Help: "Maximum segment length. 0 is unlimited."},
 		{Key: "split_on_word", Flag: "-sow", Group: GroupSegmentation, Kind: KindBool, Def: false,
@@ -286,7 +286,11 @@ func (p WhisperParams) Args() []string {
 	}
 
 	// segmentation
-	if p.MaxContext != 0 && p.MaxContext != defInt("max_context") {
+	// -mc is emitted explicitly for 0 as well. The whole point of the default is to
+	// disable context carry-over, which caused a 547s lecture to fall into a
+	// repetition loop after ~60s; skipping the flag because 0 equals the spec
+	// default would silently restore the upstream -1 behaviour.
+	if p.MaxContext >= 0 {
 		a = append(a, "-mc", strconv.Itoa(p.MaxContext))
 	}
 	if p.MaxLen != 0 {
@@ -441,11 +445,11 @@ func (p WhisperParams) Validate(model registry.Model) error {
 		}
 	}
 
-	if p.BeamSize < 0 || p.BestOf < 0 || p.MaxLen < 0 || p.Threads < 0 || p.Processors < 0 {
+	if p.BeamSize < 0 || p.BestOf < 0 || p.MaxLen < 0 || p.Threads < 0 || p.Processors < 0 || p.MaxContext < -1 {
 		return &ErrParamConflict{
 			Key:     "quality",
-			Message: "beam size, best-of, max length, threads and processors must not be negative",
-			Hint:    "reset the offending field to its default (beam 5, best-of 5, max length 0, threads 4, processors 1)",
+			Message: "beam size, best-of, max length, threads, processors and max context must not be negative (except max context -1)",
+			Hint:    "reset the offending field to its default (beam 5, best-of 5, max length 0, threads 4, processors 1, max context 0)",
 		}
 	}
 	if p.Temperature < 0 || p.Temperature > 1 {

@@ -923,7 +923,11 @@ export function NewTask() {
                       <div className="mono" style={{ color: "var(--text-1)" }}>
                         {item.warnings
                           .map((code) =>
-                            code === "MODEL_SUBSTITUTED" ? t("warn.modelSubstituted") : code,
+                            code === "MODEL_SUBSTITUTED"
+                              ? t("warn.modelSubstituted")
+                              : code === "TRANSCRIPT_INCOMPLETE"
+                                ? t("warn.transcriptIncomplete")
+                                : code,
                           )
                           .join(" · ")}
                       </div>

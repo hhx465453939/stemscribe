@@ -148,10 +148,10 @@
       "flag": "-mc",
       "group": "segmentation",
       "kind": "int",
-      "def": -1,
+      "def": 0,
       "min": -1,
       "max": 4096,
-      "help": "Text context tokens kept. -1 lets the engine decide."
+      "help": "Text context tokens kept. 0 disables carry-over (our anti-loop default); -1 lets the engine decide."
     },
     {
       "key": "max_len",

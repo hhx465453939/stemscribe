@@ -6,8 +6,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/app-main-dark.png" alt="Stemscribe — 暗黑主题" width="49%">
-  <img src="docs/images/app-main-light.png" alt="Stemscribe — 明亮主题" width="49%">
+  <img src="docs/images/brand-banner-dark.png" alt="Stemscribe — 本地优先转写" width="100%">
 </p>
 
 <p align="center">
@@ -145,7 +144,7 @@ all pairs >= 4.5:1 in both themes
 
 ## 安装
 
-> 状态：**v0.1.0**。本地链路、模型/运行时安装、LLM provider 与润色已可用；后续计划见
+> 状态：**v0.1.1**。本地链路、模型/运行时安装、LLM provider 与润色已可用；后续计划见
 > [`docs/ROADMAP.md`](docs/ROADMAP.md)。
 
 下载 release、解压、双击 `Stemscribe.exe`。它把内嵌界面服务在回环地址并打开浏览器

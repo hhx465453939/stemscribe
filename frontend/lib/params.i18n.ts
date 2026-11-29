@@ -78,7 +78,7 @@ export const paramHelps: Record<string, Copy> = {
   logprob_threshold: { zh: "对数概率低于此值视为解码失败。", en: "Below this, decoding counts as failed." },
   no_speech_threshold: { zh: "高于此值的时间窗按静音处理。", en: "Windows above this are treated as silence." },
   word_threshold: { zh: "词级时间戳的概率阈值。", en: "Probability threshold for word timestamps." },
-  max_context: { zh: "保留的上下文 token 数，-1 交给引擎决定。", en: "Context tokens kept; -1 lets the engine decide." },
+  max_context: { zh: "保留的上下文 token 数，0 关闭携带（默认，防长音频循环），-1 交给引擎决定。", en: "Context tokens kept; 0 disables carry-over (default, anti-loop), -1 lets the engine decide." },
   max_len: { zh: "单段最大字符数，0 表示不限制。", en: "Max characters per segment; 0 is unlimited." },
   split_on_word: { zh: "按词而不是按 token 切分。", en: "Split on word rather than token." },
   audio_ctx: { zh: "音频上下文长度，0 使用全部。", en: "Audio context size; 0 uses everything." },

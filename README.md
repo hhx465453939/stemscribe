@@ -6,8 +6,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/app-main-dark.png" alt="Stemscribe — dark theme" width="49%">
-  <img src="docs/images/app-main-light.png" alt="Stemscribe — light theme" width="49%">
+  <img src="docs/images/brand-banner-dark.png" alt="Stemscribe — local-first transcription" width="100%">
 </p>
 
 <p align="center">
@@ -149,7 +148,7 @@ for the token table (§14) and the anti-pattern list (§11).
 
 ## Install
 
-> Status: **v0.1.0**. Local pipeline, model/runtime install, LLM provider and polishing are implemented;
+> Status: **v0.1.1**. Local pipeline, model/runtime install, LLM provider and polishing are implemented;
 > see [`docs/ROADMAP.md`](docs/ROADMAP.md) for what is next.
 
 Grab a release, unzip, run `Stemscribe.exe`. It serves the embedded UI on loopback and opens
