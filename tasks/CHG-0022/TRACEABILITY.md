@@ -7,8 +7,8 @@
 | AC-03 | `--path docs/images --invert-paths` 删历史截图；恢复 9 张新图 | `git log --all -- docs/images/app-library.png` 为空；`git ls-files docs/images` 仅新图 | `git ls-tree` 输出 |
 | AC-04 | `scripts/verify-lines.py` 新增 `--dir`/`STEMSCRIBE_MEDIA_DIR` | 缺参退出 2；带参正常 | 命令输出 |
 | AC-05 | `config_test.go` 用 `t.TempDir()` | `go test ./internal/config/` | 单测 |
-| AC-06 | `gh release delete --cleanup-tag`；`git push --force`；新 release | `gh release list`、`git ls-remote --tags` | 远端输出 |
-| AC-07 | 版本 `0.1.0`；构建两 exe；`sha256sum` | `stemscribe-cli.exe version`；`sha256sum -c` | `SHA256SUMS.txt` |
+| AC-06 | `gh release delete --cleanup-tag`；`git push --force`；新 release | `main 41e7ce1`；tags `runtime-v1.9.5`（974b544）+ `v0.1.0`（41e7ce1）；旧 draft 消失；`v0.1.0` Latest | `gh release list` / `git ls-remote --tags` |
+| AC-07 | 版本 `0.1.0`；CI 构建两 exe + zip + SHA256SUMS | `stemscribe-cli.exe version` = 0.1.0；4 个资产 digest 与 SHA256SUMS 全部匹配；SHA256SUMS 自身 `03accf99…` | `SHA256SUMS.txt` + `release-assets.json` |
 | AC-08 | 全量 Checkfix + 扫描 | `go build/vet/lint/test -race`、`pnpm build`、contract/i18n/redact/secrets/contrast | 汇总日志 |
 
 ## 链路完整性

@@ -43,9 +43,11 @@
 - 当前树：`rg` 五类串 0；`redact-scan`/`secrets-scan` 0。
 - 全历史：`git log --all -S'<串>'` 0。
 - 构建：`go build/vet/lint/test -race`、前端 `typecheck/lint/build`、contract/i18n/contrast 全绿。
-- 远端：`git ls-remote --tags` 仅 `runtime-v1.9.5`（指向 `974b544`）；`gh release list` 旧 draft 已消失；`v0.1.0` release 由 tag CI 构建。
+- 远端：`main 41e7ce1`；tags `v0.1.0`（指向 41e7ce1）+ `runtime-v1.9.5`（974b544）；`v0.1.0` 已发布（Latest），资产 4 个。
+- 资产校验：GitHub 资产 digest 与 `SHA256SUMS.txt` 全部一致；`SHA256SUMS.txt` 自身 sha256 `03accf99…`。
 
 ## 遗留
 
 - GitHub 不可达对象的物理清除依赖平台 GC。
 - 旧截图删除后，历史 CHG 的截图证据改为文字说明。
+- `runtime-v1.9.5` 保留（registry 的 runtime 安装 URL 依赖它），tag 已指到脱敏后的 commit `974b544`。
