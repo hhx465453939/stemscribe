@@ -22,10 +22,13 @@
 | 项 | 值 |
 |---|---|
 | 重写前 commit 数 | 85 |
-| 历史命中 commit | `<media>` 2；`C:\Users` 3；`<dev>` 2 |
-| 当前树命中 | 12 处（见 PRD §1.1） |
+| 重写后 commit 数 | 86（filter-repo 修剪 1 个仅图片 commit，恢复截图 +1） |
+| 历史命中 | 8 类串全部 0（`git log --all -S`） |
+| 当前树命中 | 0（`rg -F`） |
+| 当前截图 | 9 张（`app-main-*` 3 + `app-llm-*` 6） |
+| 强推 | `main: 4e3c94d → 32dbde4`；`runtime-v1.9.5: f21bc4d → 974b544` |
+| 旧 release | draft `v0.1.0-rc1` 已消失；`runtime-v1.9.5` 保留（registry 安装 URL 依赖） |
 | 发布版本 | `0.1.0` |
-| 旧 release | `v0.1.0-rc1`（draft）、`runtime-v1.9.5`（Latest） |
 
 ## 未覆盖
 

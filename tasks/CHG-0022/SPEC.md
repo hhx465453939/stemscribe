@@ -2,7 +2,7 @@
 
 | 项 | 值 |
 |---|---|
-| status | **approved**（owner 2026-11-29 明确授权：脱敏、清历史、删旧 release、强推、发 release、版本顺延） |
+| status | **closed**（2026-11-29；历史 0 命中、强推完成、v0.1.0 release 见 CHG.md） |
 | prd_ref | `tasks/CHG-0022/PRD.md` |
 | 影响面 | 工作树文档/任务/脚本/测试、git 全历史、远端 main/tags/releases、版本号与发布资产 |
 | 关联 ADR | ADR-008（密钥）、发布卫生 |

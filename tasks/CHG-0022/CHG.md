@@ -13,6 +13,7 @@
 | 2026-11-29 | approved | owner 明确授权：脱敏、清历史、删旧 release、强推、发 release、版本顺延 | agent |
 | 2026-11-29 | in_progress | 盘点命中 + 当前树脱敏 + 脚本去硬编码 + 契约 | agent |
 | 2026-11-29 | in_progress | 提交工作树 → filter-repo 重写 → 恢复新截图 → 验证 → 强推 → 发布 | agent |
+| 2026-11-29 | closed | 历史 0 命中（8 类串）、86 commit、旧截图全移除、仅 9 张新图；main 强推 `4e3c94d → 32dbde4`；runtime tag → `974b544`；旧 draft 已消失 | agent |
 
 ## 设计决定
 
@@ -42,7 +43,7 @@
 - 当前树：`rg` 五类串 0；`redact-scan`/`secrets-scan` 0。
 - 全历史：`git log --all -S'<串>'` 0。
 - 构建：`go build/vet/lint/test -race`、前端 `typecheck/lint/build`、contract/i18n/contrast 全绿。
-- 远端：`git ls-remote --tags` 仅 `v0.1.0`；`gh release list` 仅 `v0.1.0`；资产与 SHA256SUMS 一致。
+- 远端：`git ls-remote --tags` 仅 `runtime-v1.9.5`（指向 `974b544`）；`gh release list` 旧 draft 已消失；`v0.1.0` release 由 tag CI 构建。
 
 ## 遗留
 
