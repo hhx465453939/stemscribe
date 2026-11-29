@@ -28,10 +28,7 @@ func main() {
 	// Defaults are resolved through the same code the engine uses, so the UI can
 	// show a real value instead of re-deriving it.
 	def := engine.Defaults()
-	view := make([]engine.ParamSpec, 0, len(engine.Specs()))
-	for _, s := range engine.Specs() {
-		view = append(view, s)
-	}
+	view := append([]engine.ParamSpec(nil), engine.Specs()...)
 	_ = def
 
 	raw, err := json.MarshalIndent(payload{Groups: engine.Groups(), Specs: view}, "", "  ")

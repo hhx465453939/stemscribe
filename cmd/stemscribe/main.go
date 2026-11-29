@@ -11,7 +11,7 @@ import (
 )
 
 // version is stamped at build time via -ldflags "-X main.version=..."
-var version = "0.0.1-dev"
+var version = "0.1.0"
 
 func main() {
 	// No arguments means "a human double-clicked this": open the app. Previously
@@ -32,6 +32,8 @@ func main() {
 		os.Exit(cmdRuntime(os.Args[2:]))
 	case "model":
 		os.Exit(cmdModel(os.Args[2:]))
+	case "llm":
+		os.Exit(cmdLLM(os.Args[2:]))
 	case "version", "--version", "-v":
 		fmt.Printf("stemscribe %s\n", version)
 	case "help", "--help", "-h":
@@ -53,6 +55,7 @@ Usage:
   stemscribe probe   [--workdir <dir>]
   stemscribe runtime install <runtime-id>
   stemscribe model   install <model-id>
+  stemscribe llm     add|list|remove|test|models|polish ...
   stemscribe version
 
 Notes:

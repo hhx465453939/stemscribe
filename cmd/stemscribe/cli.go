@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -15,7 +14,6 @@ import (
 	"github.com/hhx465453939/stemscribe/internal/pipeline"
 	"github.com/hhx465453939/stemscribe/internal/resource"
 	"github.com/hhx465453939/stemscribe/internal/runctl"
-	"github.com/hhx465453939/stemscribe/internal/store"
 )
 
 func cmdRun(args []string) int {
@@ -226,14 +224,6 @@ func cmdProbe(args []string) int {
 	return 0
 }
 
-// syntheticVideoID derives a stable id from path + size so re-running the same
-// file updates one bundle instead of creating duplicates (ADR-006).
-func syntheticVideoID(inputPath string) (string, error) {
-	return runctl.VideoID(inputPath)
-}
-
-var errNotImplemented = errors.New("not implemented")
-
 // splitCSV turns a comma-separated flag value into trimmed, non-empty entries.
 // Validation (vocals required, names must belong to the model) happens in runctl,
 // so the CLI does not duplicate the rule.
@@ -246,5 +236,3 @@ func splitCSV(s string) []string {
 	}
 	return out
 }
-
-var _ = store.HashParams

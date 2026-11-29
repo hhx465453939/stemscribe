@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag to build (e.g. v0.0.1-rc1)'
+        description: 'Tag to build (e.g. v0.1.0)'
         required: true
 
 permissions:
@@ -23,7 +23,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
+          go-version: '1.26'
           cache: true
 
       - uses: pnpm/action-setup@v4
@@ -150,6 +150,8 @@ jobs:
           prerelease: ${{ contains(steps.ver.outputs.tag, '-') }}
           generate_release_notes: true
           files: |
+            dist/Stemscribe.exe
+            dist/stemscribe-cli.exe
             dist/*.zip
             dist/SHA256SUMS.txt
           body: |
@@ -157,17 +159,15 @@ jobs:
 
             - **Stemscribe.exe** — double-click this. Native WebView2 window client
               with the UI embedded; no browser, no address bar, no tabs.
-            - **stemscribe.exe** — CLI for automation.
+            - **stemscribe-cli.exe** — CLI for automation (run / probe / runtime install /
+              model install / llm test / llm polish).
 
             The first launch creates `workdir/` next to the executable and keeps
             models, runtimes and transcripts inside it. Nothing is written to your
             user profile.
 
-            **Not yet included** (tracked in CHG-0002):
-            - whisper.cpp / ffmpeg runtimes and models are fetched on demand via
-              `stemscribe runtime install` / `stemscribe model install`
-            - the CUDA runtime archive (CI has no CUDA-capable runner yet; the
-              registry marks it tbd and refuses to install unverified bytes)
-            - code signing
+            This release includes the local pipeline, model/runtime install, the LLM
+            provider layer (verify / refresh / search / select) and the editable polish
+            prompt with the built-in editorial template.
 
             Verify downloads with the attached `SHA256SUMS.txt`.

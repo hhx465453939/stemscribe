@@ -17,7 +17,7 @@
 <p align="center">
   <a href=".github/workflows/ci.yml"><img alt="ci" src="https://github.com/hhx465453939/stemscribe/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="license" src="https://img.shields.io/badge/license-MIT-c9a227">
-  <img alt="go" src="https://img.shields.io/badge/go-1.23-00ADD8">
+  <img alt="go" src="https://img.shields.io/badge/go-1.26-00ADD8">
   <img alt="next" src="https://img.shields.io/badge/next-15-000000">
   <img alt="i18n" src="https://img.shields.io/badge/i18n-中文%20%7C%20EN-6b7076">
 </p>
@@ -50,7 +50,9 @@
 - **本地优先**：音视频字节永不出本机；只有**文本**可能发往 LLM，且必须由你显式开启。
 - **显存自己管**：预算器读真实显存 → 模型 LRU 常驻 → 分段流式 → 四级降级（CUDA→Vulkan→DirectML→CPU）。每次降级都带原因，绝不静默。
 - **模型自己装**：内置 registry 声明「去哪下、多大、sha256」，断点续传 + 校验 + 原子落盘，装到工作目录，可整目录迁移。
-- **LLM 随你换**：填 URL + Key → 点「刷新」→ 拉模型列表。上下文窗口（常见 1M）、输出上限、推理深度、多模态、function call、采样参数全部可见可改；不支持的字段**置灰并说明原因**。
+- **LLM 随你换**：填 URL + Key → **验证连接** → **刷新模型** → **搜索** → **勾选**。只有勾选的模型会出现在新建任务与润色工作台；密钥经 DPAPI 加密，接口永不回显。
+- **润色是真阶段，不是演示**：任务级开关（provider + 模型 + 提示词）开了就进入流水线最后一步；换模型只重跑润色，任意 `LLM_*` 失败只产生警告——逐字稿和字幕已经落盘。
+- **独立润色工作台**：`/polish` 接受 `.txt/.md/.srt/.vtt/.json` 或粘贴文本，可暂存、可停止，产物是 `polished-*.md` + `.meta.json`（provider、模型、提示词哈希、用量、降级块数）。
 - **可复现**：每集一个自包含目录；改参数只让依赖它的阶段失效，不整集重跑。
 
 ## 双主题与双语
@@ -69,6 +71,36 @@
   <img src="docs/images/app-main-en.png" alt="英文界面，暗黑主题" width="70%"><br>
   <sub>英文界面（暗黑）。语言项 <code>中文</code> / <code>EN</code> 刻意保持原文不翻译。</sub>
 </p>
+
+### LLM 润色
+
+端点配置一次，勾选常用的模型，新建任务与工作台就都能选到。
+
+<p align="center">
+  <img src="docs/images/app-llm-settings-light.png" alt="Provider 设置 — 明亮" width="49%">
+  <img src="docs/images/app-llm-settings-dark.png" alt="Provider 设置 — 暗黑" width="49%">
+</p>
+
+工作台把逐字稿变成干净的 Markdown，但**不丢时间戳**：找不回锚点的块会回退原文并计入降级数。
+
+<p align="center">
+  <img src="docs/images/app-llm-polish-light.png" alt="润色工作台 — 明亮" width="70%">
+</p>
+
+提示词在 **设置 → 润色提示词** 可编辑；默认是 owner 提供的编审模板。带时间戳的运行会自动追加锚点硬契约，所以“写报告”式的提示词也不能把 `[HH:MM:SS]` 行冲掉。
+
+<p align="center">
+  <img src="docs/images/app-llm-prompt-light.png" alt="可编辑提示词 — 明亮" width="70%">
+</p>
+
+不进界面也能验证网关：
+
+```powershell
+stemscribe llm add    -id local -url http://127.0.0.1:8080/v1 -key <key>
+stemscribe llm test   -id local
+stemscribe llm models -id local -refresh -select qwen2.5:14b
+stemscribe llm polish -file transcript.srt -provider local -model qwen2.5:14b
+```
 
 ## 设计（美术方案）
 
@@ -99,24 +131,24 @@ all pairs >= 4.5:1 in both themes
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/app-settings-dark.png" alt="Provider 设置，暗黑"><br>
-<sub><b>Provider 设置（暗黑）。</b>每个模型一张能力矩阵；不支持的字段置灰并给出原因。</sub></td>
-<td width="50%"><img src="docs/images/app-settings-light.png" alt="Provider 设置，明亮"><br>
-<sub><b>Provider 设置（明亮）。</b>同一张矩阵在白底下的样子。不隐藏、不静默忽略。</sub></td>
+<td width="50%"><img src="docs/images/app-llm-settings-dark.png" alt="Provider 设置，暗黑"><br>
+<sub><b>Provider 设置（暗黑）。</b>端点 + 模型白名单 + 能力徽标；下方可编辑润色提示词。</sub></td>
+<td width="50%"><img src="docs/images/app-llm-settings-light.png" alt="Provider 设置，明亮"><br>
+<sub><b>Provider 设置（明亮）。</b>同一组控件在白底下的样子。不隐藏、不静默忽略。</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/images/app-models-dark.png" alt="模型中心"><br>
-<sub><b>模型中心。</b>体积、显存估算、许可在下载前就可见。</sub></td>
+<td width="50%"><img src="docs/images/app-main-dark.png" alt="新建任务，四阶段"><br>
+<sub><b>新建任务。</b>01 输入 → 02 分离 → 03 转写 → 04 可选润色。</sub></td>
 <td width="50%">&nbsp;</td>
 </tr>
 </table>
 
 ## 安装
 
-> 状态：**v0.0.x 骨架阶段**。编排、产物、主题与界面壳已可用；真实推理在 CHG-0002 落地。
-> 进度见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
+> 状态：**v0.1.0**。本地链路、模型/运行时安装、LLM provider 与润色已可用；后续计划见
+> [`docs/ROADMAP.md`](docs/ROADMAP.md)。
 
-下载 release、解压、双击 `stemscribe.exe`。它把内嵌界面服务在回环地址并打开浏览器
+下载 release、解压、双击 `Stemscribe.exe`。它把内嵌界面服务在回环地址并打开浏览器
 （**仅 127.0.0.1**，不对局域网暴露任何东西）。
 
 - WebView2 运行时在 Win10 1803+ / Win11 自带
@@ -128,18 +160,18 @@ all pairs >= 4.5:1 in both themes
 ```powershell
 # 前置：Go >= 1.23、Node >= 22、pnpm >= 11（pnpm 11 要求 Node >= 22.13）
 pnpm --dir frontend install
-.\scripts\build.ps1              # -> dist/stemscribe.exe（界面已内嵌，单文件）
+.\scripts\build.ps1              # -> dist/Stemscribe.exe + dist/stemscribe-cli.exe
 .\scripts\smoke-test.ps1         # 20 条断言，覆盖产物契约
 bash scripts/verify-contract.sh  # CHG + 文档 + schema
 bash scripts/i18n-check.sh       # 主题 token + 语言 parity + 零硬编码中文
 python scripts/contrast.py       # 两套主题的 WCAG AA 审计
 ```
 
-`stemscribe.exe` 不带参数即打开界面；命令行仍保留给自动化用：
+`Stemscribe.exe` 不带参数即打开界面；命令行仍保留给自动化用：
 
 ```powershell
-.\dist\stemscribe.exe run --input .\episode.mp4 --duration-ms 30000
-.\dist\stemscribe.exe probe
+.\dist\stemscribe-cli.exe run --input .\episode.mp4 --duration-ms 30000
+.\dist\stemscribe-cli.exe probe
 ```
 
 ## 架构一览

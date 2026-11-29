@@ -14,7 +14,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '0.0.1-dev',
+    [string]$Version = '0.1.0',
     [switch]$SkipFrontend,
     [switch]$SkipDesktop
 )

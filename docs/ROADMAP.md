@@ -34,6 +34,8 @@
 
 ### CHG-0004 · LLM 层（可与 0002/0003 并行）
 
+> **已由 CHG-0020 交付（2026-11-29）**：Provider 配置/验证/刷新/搜索/勾选、独立润色工作台、pipeline polish 阶段、CLI `llm` 子命令。真实网关数值待 owner 填 URL/Key 后回填。
+
 | 项 | 内容 |
 |---|---|
 | 交付 | `internal/provider/*`、`internal/vault/*`、`prompts/*`、`known-models.json` |

@@ -41,6 +41,11 @@ const (
 	BackendCPU      Backend = "cpu"
 )
 
+// DefaultPolishPrompt is the built-in transcript-cleaning prompt. It lives here
+// (not in the polish package) because it is a persisted preference default, and
+// llmstore already depends on config -- the reverse import would cycle.
+const DefaultPolishPrompt = "clean-transcript"
+
 // Settings is the non-secret configuration persisted to <workdir>/config/settings.json.
 type Settings struct {
 	Schema  int    `json:"schema"`
@@ -53,6 +58,21 @@ type Settings struct {
 	UI      UIPrefs      `json:"ui"`
 	Stages  StagePrefs   `json:"stages"`
 	Runtime RuntimePrefs `json:"runtime"`
+	// LLM holds workspace preferences (the standalone polish page), separate from
+	// the per-run pipeline switches in Stages.
+	LLM LLMPrefs `json:"llm"`
+}
+
+// LLMPrefs holds the standalone polish workspace defaults.
+type LLMPrefs struct {
+	// OutputDir is where polished-*.md files land. Empty means
+	// <workdir>/libraries/polish.
+	OutputDir string `json:"output_dir"`
+	// PolishPrompt is the user-editable polish template. Empty means "use the
+	// embedded default" (internal/polish/default_prompt.md). It is stored here
+	// rather than in StagePrefs because it is shared by the task stage and the
+	// standalone workspace.
+	PolishPrompt string `json:"polish_prompt"`
 }
 
 // UIPrefs holds presentation-only preferences.
@@ -65,13 +85,19 @@ type UIPrefs struct {
 type StagePrefs struct {
 	// Separate stays in the on-disk schema for compatibility, but it is no longer
 	// a user-facing switch: separation is mandatory for the real engine (ADR-037).
-	Separate bool `json:"separate"`
+	Separate bool   `json:"separate"`
 	Whisper  string `json:"whisper_model"`
 	// Separator names the UVR5 model used to extract vocals before transcription.
-	Separator   string      `json:"separator_model"`
-	Polish      bool        `json:"polish"`
-	RetainRaw   bool        `json:"retain_raw_video"`
-	QualityTier QualityTier `json:"quality_tier"`
+	Separator string `json:"separator_model"`
+	Polish    bool   `json:"polish"`
+	// PolishProvider/PolishModel select the endpoint and model for the polish
+	// stage. They are stored by id, not by object, so refreshing the model list
+	// never silently repoints a run.
+	PolishProvider string      `json:"polish_provider"`
+	PolishModel    string      `json:"polish_model"`
+	PolishPrompt   string      `json:"polish_prompt"`
+	RetainRaw      bool        `json:"retain_raw_video"`
+	QualityTier    QualityTier `json:"quality_tier"`
 }
 
 // RuntimePrefs holds engine/resource knobs.
@@ -96,13 +122,17 @@ func Defaults(workdir string) Settings {
 			ReduceMotion: false,
 		},
 		Stages: StagePrefs{
-			Separate:    true,
-			Whisper:     "whisper-large-v3",
-			Separator:   "uvr-mdx-kim-vocal-2",
-			Polish:      false,
-			RetainRaw:   true,
-			QualityTier: TierBalanced,
+			Separate:       true,
+			Whisper:        "whisper-large-v3",
+			Separator:      "uvr-mdx-kim-vocal-2",
+			Polish:         false,
+			PolishProvider: "",
+			PolishModel:    "",
+			PolishPrompt:   DefaultPolishPrompt,
+			RetainRaw:      true,
+			QualityTier:    TierBalanced,
 		},
+		LLM: LLMPrefs{OutputDir: ""},
 		Runtime: RuntimePrefs{
 			LockedBackend: BackendAuto,
 			ReserveMB:     1536,
@@ -239,6 +269,9 @@ func (l Layout) Load() (Settings, error) {
 	}
 	if s.Stages.Separator == "" {
 		s.Stages.Separator = Defaults(l.Root).Stages.Separator
+	}
+	if s.Stages.PolishPrompt == "" {
+		s.Stages.PolishPrompt = DefaultPolishPrompt
 	}
 	if s.UI.Language == "" {
 		s.UI.Language = "zh-CN"

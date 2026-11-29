@@ -7,6 +7,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -82,6 +83,31 @@ type Engine interface {
 	Separate(ctx context.Context, inPath, outDir string, opts SeparateOptions) (map[string]string, error)
 }
 
+// PolishResult is what a polishing pass produced. It is a value, not a file:
+// the pipeline owns bundle paths, the polisher owns the text.
+type PolishResult struct {
+	Markdown   string
+	Blocks     int
+	Degraded   int
+	Invented   int
+	PromptID   string
+	PromptHash string
+}
+
+// CodedError lets a polisher hand the pipeline a stable machine code
+// (LLM_AUTH, LLM_TIMEOUT, ...) without the pipeline importing the provider layer.
+type CodedError interface {
+	error
+	Code() string
+}
+
+// Polisher turns transcript segments into cleaned Markdown. Implementations must
+// preserve the anchors of anchored input; the pipeline trusts the result enough
+// to write it as text/polished.md.
+type Polisher interface {
+	Polish(ctx context.Context, segs []Segment, onProgress func(done, total int)) (PolishResult, error)
+}
+
 // Event kinds written to runs/<run_id>.jsonl.
 type Event struct {
 	TS    string            `json:"ts"`
@@ -109,6 +135,9 @@ type Request struct {
 	Separate     bool
 	Transcribe   TranscribeOptions
 	SeparateOpts SeparateOptions
+	// Polisher is nil when polishing is off. A non-nil polisher makes polish a
+	// stage of this run; a failure there is a warning, never a failed episode.
+	Polisher Polisher
 	// Params carries the real parameter hash per stage, computed by the caller
 	// (only it knows the engine settings). Without this the checkpoint recorded
 	// HashParams(stage) -- a constant -- so changing beam_size could never
@@ -123,6 +152,8 @@ type Result struct {
 	Completed []store.Stage
 	FailedAt  store.Stage
 	Err       error
+	// Polish is set only when the polish stage actually produced a document.
+	Polish *PolishResult
 }
 
 // Run executes the plan.
@@ -223,6 +254,25 @@ func (r *Runner) Run(ctx context.Context, req Request) (Result, error) {
 				segs = AlignRepair(segs)
 				stageErr = WriteTranscript(transcriptPath, segs)
 			}
+		case store.StagePolish:
+			var pres PolishResult
+			pres, stageErr = runPolish(ctx, req, transcriptPath, b)
+			if stageErr != nil {
+				// Polishing is a value-add (AGENTS.md rule 4): the transcript and
+				// subtitles are already on disk, so a bad endpoint must not turn the
+				// whole episode into a failure. Record the machine code and move on;
+				// the stage is not marked done, so the next run retries only polish.
+				code := "POLISH_FAILED"
+				var ce CodedError
+				if errors.As(stageErr, &ce) {
+					code = ce.Code()
+				}
+				emit(Event{Kind: "stage.warn", Stage: string(stage), Code: code, Note: stageErr.Error()})
+				continue
+			}
+			res.Polish = &pres
+			emit(Event{Kind: "polish", Stage: string(stage),
+				Note: fmt.Sprintf("blocks=%d degraded=%d", pres.Blocks, pres.Degraded)})
 		default:
 			// resolve/download/probe/demux/export are no-ops in the skeleton; they
 			// are owned by CHG-0003 where file handling lands with ffmpeg.
@@ -267,9 +317,36 @@ func stageEnabled(s store.Stage, req Request) bool {
 	}
 	if s == store.StagePolish {
 		// Polishing is opt-in and never part of the local-only path (N-05).
-		return false
+		return req.Polisher != nil
 	}
 	return true
+}
+
+// runPolish reads the aligned transcript, polishes it, and writes the document.
+//
+// The write is part of the stage so a missing output is caught by the checkpoint
+// rather than silently reported as success.
+func runPolish(ctx context.Context, req Request, transcriptPath string, b *store.Bundle) (PolishResult, error) {
+	segs, err := ReadTranscript(transcriptPath)
+	if err != nil {
+		return PolishResult{}, err
+	}
+	pres, err := req.Polisher.Polish(ctx, segs, nil)
+	if err != nil {
+		return PolishResult{}, err
+	}
+	path, err := b.Path("text/polished.md")
+	if err != nil {
+		return PolishResult{}, err
+	}
+	markdown := pres.Markdown
+	if !strings.HasSuffix(markdown, "\n") {
+		markdown += "\n"
+	}
+	if err = os.WriteFile(path, []byte(markdown), 0o644); err != nil {
+		return PolishResult{}, fmt.Errorf("write polished markdown: %w", err)
+	}
+	return pres, nil
 }
 
 // stageParamHash returns the caller-supplied hash for a stage, falling back to a

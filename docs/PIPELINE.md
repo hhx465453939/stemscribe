@@ -167,6 +167,15 @@ for stage in DAG:
 
 **铁律**：润色失败**不得**导致整集失败——逐字稿必须先落盘，润色是增值层。
 
+**CHG-0020 落地（与上面的矩阵对应）**：
+
+- polish 是 pipeline 的**可选阶段**（`pipeline.Polisher`），只在任务级开启时参与；关闭时记 `stage.skip disabled by settings`，与旧链路完全一致。
+- **只有全部块都失败**才返回错误；pipeline 把它转成 `stage.warn` + 机器码（`LLM_AUTH` 等），**不 MarkDone**、不中断后续 export。逐字稿/字幕/资料库条目照常产出，下次运行只重试润色。
+- 部分块丢锚点：该行回退原文并计入 `degraded`；模型自造锚点丢弃并计入 `invented`，不写进产物。
+- 换 provider/model/prompt 只改 `stageParams["polish"]`，resume 只重跑润色，不重跑分离/转写。提示词正文与版本都进哈希：改一个字也会重跑。
+- 提示词默认是 owner 提供的编审模板（`internal/polish/default_prompt.md`，1768 tokens）；anchored 模式在其后追加锚点硬契约，避免模板的 OutputFormat 把整篇写成报告。
+- 独立工作台（`/polish`）复用 `internal/polish`，但不占 GPU 队列、不写 bundle。
+
 ### 6.1 停止（canceled ≠ failed，CHG-0016）
 
 - 「停止」取消该 run 的 context；`whisper-cli` / `python` / `ffmpeg` 通过 `taskkill /T /F`

@@ -5,8 +5,8 @@ package vault
 import "errors"
 
 // ErrUnsupported is returned on platforms without a DPAPI equivalent yet.
-// Linux/macOS keyring support is tracked as technical debt in CHG-0004 rather
-// than silently stored in plaintext.
+// Linux/macOS keyring support is tracked as ADR-008 technical debt rather than
+// silently stored in plaintext.
 var ErrUnsupported = errors.New("secret storage is only implemented for windows")
 
 // Protect always fails outside Windows: falling back to plaintext would violate

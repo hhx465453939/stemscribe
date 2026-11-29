@@ -1,29 +1,25 @@
 """AC-01 / AC-02 verification: sentence splitting vs unlimited line length.
 
-Builds no paths from non-ASCII literals on purpose -- a Chinese path typed through a
-shell ends up as GBK bytes in the JSON body and the backend then sees mojibake. The
-glob keeps this harness ASCII-only so it tests the app, not the terminal codepage.
+Usage:
+    python scripts/verify-lines.py http://127.0.0.1:PORT --dir <media-dir>
+
+The media directory can also be supplied with STEMSCRIBE_MEDIA_DIR. Keeping it a
+parameter (instead of a hard-coded drive) is deliberate: this repo is public, and
+a path from the author's machine is both useless to readers and a privacy leak.
 """
+import argparse
 import glob
 import json
+import os
 import statistics
-import sys
+import tempfile
 import time
 import urllib.request
 
-BASE = sys.argv[1] if len(sys.argv) > 1 else ""
-if not BASE:
-    raise SystemExit("usage: verify.py http://127.0.0.1:PORT")
 
-videos = sorted(glob.glob("<media>/*40k*/*.mp4"))
-if not videos:
-    raise SystemExit("no video found under <media>/*40k*/")
-VIDEO = videos[0]
-
-
-def post(path, payload):
+def post(base, path, payload):
     req = urllib.request.Request(
-        BASE + path,
+        base + path,
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={"Content-Type": "application/json; charset=utf-8"},
         method="POST",
@@ -32,22 +28,23 @@ def post(path, payload):
         return json.loads(resp.read().decode("utf-8"))
 
 
-def get(path):
-    with urllib.request.urlopen(BASE + path) as resp:
+def get(base, path):
+    with urllib.request.urlopen(base + path) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def run(out_dir, max_len):
+def run(base, video, out_dir, max_len):
     params = {"input_language": "zh"}
     if max_len is not None:
         params["max_len"] = str(max_len)
         params["split_on_word"] = "true"
-    post("/api/queue", {"inputs": [VIDEO], "output_dir": out_dir, "params": params})
+    post(base, "/api/queue", {"inputs": [video], "output_dir": out_dir, "params": params})
     deadline = time.time() + 900
     while time.time() < deadline:
         time.sleep(6)
-        items = get("/api/queue")["items"]
-        target = [i for i in items if out_dir.replace("\\", "/") in (i.get("artifact_dir") or "") or True]
+        items = get(base, "/api/queue")["items"]
+        if not items:
+            continue
         last = items[-1]
         if last["state"] in ("done", "failed"):
             return last
@@ -56,7 +53,7 @@ def run(out_dir, max_len):
 
 def widths(bundle_dir):
     rows = []
-    with open(bundle_dir + "/text/transcript.md", encoding="utf-8") as fh:
+    with open(os.path.join(bundle_dir, "text", "transcript.md"), encoding="utf-8") as fh:
         for line in fh:
             line = line.strip()
             if not line.startswith("["):
@@ -67,12 +64,37 @@ def widths(bundle_dir):
     return rows
 
 
-for label, max_len, out in (("max_len=30", 30, "<temp>/q30"), ("max_len=0", 0, "<temp>/q0")):
-    item = run(out, max_len)
-    print(f"{label}: state={item['state']} segments={item['segments']} msg={item['message'][:120]}")
-    if item["state"] == "done":
-        w = widths(item["artifact_dir"].replace("\\", "/"))
-        print(
-            f"  lines={len(w)} median={statistics.median(w):.0f} chars "
-            f"p90={sorted(w)[int(len(w) * 0.9)]} max={max(w)}"
-        )
+def main():
+    parser = argparse.ArgumentParser(description="Measure transcript line widths")
+    parser.add_argument("base", help="base URL of the running UI, e.g. http://127.0.0.1:PORT")
+    parser.add_argument(
+        "--dir",
+        default=os.environ.get("STEMSCRIBE_MEDIA_DIR", ""),
+        help="directory containing the *40k* media folder (or STEMSCRIBE_MEDIA_DIR)",
+    )
+    args = parser.parse_args()
+
+    base = args.base.rstrip("/")
+    media = args.dir.strip()
+    if not media:
+        parser.error("--dir (or STEMSCRIBE_MEDIA_DIR) is required")
+
+    videos = sorted(glob.glob(os.path.join(media, "*40k*", "*.mp4")))
+    if not videos:
+        raise SystemExit(f"no video found under {os.path.join(media, '*40k*')}")
+    video = videos[0]
+    out_root = tempfile.mkdtemp(prefix="stemscribe-verify-")
+
+    for label, max_len, name in (("max_len=30", 30, "max30"), ("max_len=0", 0, "max0")):
+        item = run(base, video, os.path.join(out_root, name), max_len)
+        print(f"{label}: state={item['state']} segments={item['segments']} msg={item['message'][:120]}")
+        if item["state"] == "done":
+            w = widths(item["artifact_dir"])
+            print(
+                f"  lines={len(w)} median={statistics.median(w):.0f} chars "
+                f"p90={sorted(w)[int(len(w) * 0.9)]} max={max(w)}"
+            )
+
+
+if __name__ == "__main__":
+    main()

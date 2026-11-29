@@ -17,7 +17,7 @@
 <p align="center">
   <a href=".github/workflows/ci.yml"><img alt="ci" src="https://github.com/hhx465453939/stemscribe/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="license" src="https://img.shields.io/badge/license-MIT-c9a227">
-  <img alt="go" src="https://img.shields.io/badge/go-1.23-00ADD8">
+  <img alt="go" src="https://img.shields.io/badge/go-1.26-00ADD8">
   <img alt="next" src="https://img.shields.io/badge/next-15-000000">
   <img alt="i18n" src="https://img.shields.io/badge/i18n-中文%20%7C%20EN-6b7076">
 </p>
@@ -51,7 +51,9 @@ source ──► download ──► demux ──► separate ──► transcrib
 - **Local by default.** Audio and video never leave the machine. Only *text* may reach an LLM, and only when you switch polishing on.
 - **You control the VRAM.** A budget scheduler reads real VRAM, keeps models resident (LRU), streams audio in segments, and downgrades explicitly: `CUDA → Vulkan → DirectML → CPU`. Downgrades are always surfaced with a reason.
 - **Bring your own model.** whisper.cpp builds for CUDA / Vulkan / DirectML / CPU, installed on demand into your work directory with sha256 verification.
-- **Bring your own LLM.** Any OpenAI-compatible endpoint (OpenAI, DeepSeek, Kimi, OpenRouter, Ollama, vLLM, LM Studio, one-api…) or Anthropic. Paste a URL and key, hit **Refresh**, pick a model.
+- **Bring your own LLM.** Any OpenAI-compatible endpoint (OpenAI, DeepSeek, Kimi, OpenRouter, Ollama, vLLM, LM Studio, one-api…) or Anthropic. Paste a URL and key, then **verify**, **refresh**, **search**, and **tick** the models a run may use. Only ticked models are offered by the workflow and the polish workspace; keys are DPAPI-encrypted and never echoed back.
+- **Polish is a real stage, not a demo.** Switch it on per task (provider + model + prompt) and it becomes the last pipeline stage. Changing the model only re-runs polish, and any `LLM_*` failure is a warning — the transcript and subtitles are already on disk.
+- **Standalone polish workspace.** `/polish` takes `.txt/.md/.srt/.vtt/.json` or pasted text, stages it, runs one job at a time, and writes `polished-*.md` plus a `.meta.json` sidecar (provider, model, prompt hash, usage, degraded blocks).
 - **Every capability is visible.** Context window, max output, reasoning depth, vision, tool calling, sampling — inspectable and editable per model, with unsupported fields **greyed out and explained**.
 - **Reproducible artifacts.** Each episode is a self-contained directory; changing a parameter invalidates only the stages that depend on it.
 
@@ -71,6 +73,36 @@ Both are first-class, not an afterthought bolted onto a dark-only UI.
   <img src="docs/images/app-main-en.png" alt="English UI, dark theme" width="70%"><br>
   <sub>The English build, dark theme. Language names (<code>中文</code> / <code>EN</code>) deliberately stay untranslated.</sub>
 </p>
+
+### LLM polish
+
+Configure the endpoint once, tick the models you actually use, and they appear in both the run workflow and the workspace.
+
+<p align="center">
+  <img src="docs/images/app-llm-settings-light.png" alt="Provider settings — light" width="49%">
+  <img src="docs/images/app-llm-settings-dark.png" alt="Provider settings — dark" width="49%">
+</p>
+
+The workspace turns a transcript into cleaned Markdown **without losing timestamps** — a block whose anchors cannot be recovered is restored verbatim and counted as degraded.
+
+<p align="center">
+  <img src="docs/images/app-llm-polish-light.png" alt="Polish workspace — light" width="70%">
+</p>
+
+The prompt is editable in **Settings → Polish prompt**. The default is the owner-provided editorial template; timestamped runs get a hard anchor contract appended automatically, so a “write a report” prompt cannot drop the `[HH:MM:SS]` lines.
+
+<p align="center">
+  <img src="docs/images/app-llm-prompt-light.png" alt="Editable polish prompt — light" width="70%">
+</p>
+
+Verify a gateway from a terminal without opening the window:
+
+```powershell
+stemscribe llm add    -id local -url http://127.0.0.1:8080/v1 -key <key>
+stemscribe llm test   -id local
+stemscribe llm models -id local -refresh -select qwen2.5:14b
+stemscribe llm polish -file transcript.srt -provider local -model qwen2.5:14b
+```
 
 ## Design
 
@@ -103,24 +135,24 @@ for the token table (§14) and the anti-pattern list (§11).
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/app-settings-dark.png" alt="Provider settings, dark"><br>
-<sub><b>Provider settings (dark).</b> Capability matrix per model; unsupported fields are greyed out with a reason.</sub></td>
-<td width="50%"><img src="docs/images/app-settings-light.png" alt="Provider settings, light"><br>
-<sub><b>Provider settings (light).</b> Same matrix in daylight. Nothing is hidden, nothing silently ignored.</sub></td>
+<td width="50%"><img src="docs/images/app-llm-settings-dark.png" alt="Provider settings, dark"><br>
+<sub><b>Provider settings (dark).</b> Endpoint + model allow-list; capability badges; editable polish prompt below.</sub></td>
+<td width="50%"><img src="docs/images/app-llm-settings-light.png" alt="Provider settings, light"><br>
+<sub><b>Provider settings (light).</b> The same controls in daylight. Nothing is hidden, nothing silently ignored.</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/images/app-models-dark.png" alt="Model centre"><br>
-<sub><b>Model centre.</b> Size, VRAM estimate and licence shown before you download.</sub></td>
+<td width="50%"><img src="docs/images/app-main-dark.png" alt="New task, four stages"><br>
+<sub><b>New task.</b> 01 input → 02 separation → 03 transcription → 04 optional polish.</sub></td>
 <td width="50%">&nbsp;</td>
 </tr>
 </table>
 
 ## Install
 
-> Status: **v0.0.x — scaffold**. Orchestration, artifacts, theming and the UI shell work; real
-> inference lands in CHG-0002. See [`docs/ROADMAP.md`](docs/ROADMAP.md).
+> Status: **v0.1.0**. Local pipeline, model/runtime install, LLM provider and polishing are implemented;
+> see [`docs/ROADMAP.md`](docs/ROADMAP.md) for what is next.
 
-Grab a release, unzip, run `stemscribe.exe`. It serves the embedded UI on loopback and opens
+Grab a release, unzip, run `Stemscribe.exe`. It serves the embedded UI on loopback and opens
 your browser (`127.0.0.1` only — nothing is exposed to the network).
 
 - WebView2 runtime is already present on Windows 10 1803+ / Windows 11
@@ -132,18 +164,18 @@ your browser (`127.0.0.1` only — nothing is exposed to the network).
 ```powershell
 # Prerequisites: Go >= 1.23, Node >= 22, pnpm >= 11 (pnpm 11 requires Node >= 22.13)
 pnpm --dir frontend install
-.\scripts\build.ps1              # -> dist/stemscribe.exe (UI embedded, single file)
+.\scripts\build.ps1              # -> dist/Stemscribe.exe + dist/stemscribe-cli.exe
 .\scripts\smoke-test.ps1         # 20 assertions over the bundle contract
 bash scripts/verify-contract.sh  # CHG + docs + schemas
 bash scripts/i18n-check.sh       # theme tokens + locale parity + no hardcoded CJK
 python scripts/contrast.py       # WCAG AA audit for both themes
 ```
 
-`stemscribe.exe` with no arguments opens the UI. The CLI stays available for automation:
+`Stemscribe.exe` with no arguments opens the UI. The CLI stays available for automation:
 
 ```powershell
-.\dist\stemscribe.exe run --input .\episode.mp4 --duration-ms 30000
-.\dist\stemscribe.exe probe
+.\dist\stemscribe-cli.exe run --input .\episode.mp4 --duration-ms 30000
+.\dist\stemscribe-cli.exe probe
 ```
 
 ## Architecture at a glance

@@ -52,7 +52,9 @@ func TestWireCancelKillsGrandchildren(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {
-	case <-done:
+	case waitErr := <-done:
+		// The child is expected to be killed; only the timing matters here.
+		_ = waitErr
 	case <-time.After(5 * time.Second):
 		t.Fatal("process tree did not exit within 5s of cancel")
 	}

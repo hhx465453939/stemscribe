@@ -2,6 +2,7 @@ package runctl
 
 import (
 	"github.com/hhx465453939/stemscribe/internal/engine"
+	"github.com/hhx465453939/stemscribe/internal/llmstore"
 	"github.com/hhx465453939/stemscribe/internal/registry"
 	"github.com/hhx465453939/stemscribe/internal/resource"
 )
@@ -38,6 +39,26 @@ type Capabilities struct {
 	UnavailableParams map[string]string `json:"unavailable_params"`
 }
 
+// polishStatus reports whether polishing has a usable endpoint, without claiming
+// the feature is missing when it is merely unconfigured.
+func polishStatus(workdir string) (bool, string) {
+	st, err := llmstore.Open(workdir)
+	if err != nil {
+		return false, "provider store unavailable: " + err.Error()
+	}
+	for _, p := range st.List() {
+		if !p.Enabled {
+			continue
+		}
+		for _, m := range p.Models {
+			if m.Selected && !m.Stale {
+				return true, ""
+			}
+		}
+	}
+	return false, "no selected LLM model; configure a provider and tick a model in Settings"
+}
+
 // CapabilitiesNow probes the machine and the registry.
 func CapabilitiesNow(workdir string) (Capabilities, error) {
 	bs := BackendReport("", workdir)
@@ -48,10 +69,9 @@ func CapabilitiesNow(workdir string) (Capabilities, error) {
 		BackendRuntimeVersion: bs.RuntimeVersion,
 		GPU:                   bs.Backend != registry.BackendCPU,
 		GPUName:               resource.DeviceName(),
-		Polish:                false,
-		PolishReason:          "LLM polishing needs a provider (CHG-0004)",
 		UnavailableParams:     map[string]string{},
 	}
+	c.Polish, c.PolishReason = polishStatus(workdir)
 
 	// Separation is implemented (ADR-037); what varies is whether this machine has
 	// the Python runtime and the UVR5 weights. The old reason claimed separation was

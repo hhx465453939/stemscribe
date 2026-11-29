@@ -258,6 +258,10 @@ type EngineInfo struct {
 	// stem files that were actually produced. Backend still means the device.
 	Runtime string   `json:"runtime,omitempty"`
 	Stems   []string `json:"stems,omitempty"`
+	// PromptID/PromptHash make a polished artifact reproducible: the same model
+	// with another prompt is a different product, not a cosmetic difference.
+	PromptID   string `json:"prompt_id,omitempty"`
+	PromptHash string `json:"prompt_hash,omitempty"`
 }
 
 // ReadMeta loads meta.json. A missing file is reported as os.ErrNotExist so the

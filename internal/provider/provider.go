@@ -34,26 +34,26 @@ const (
 
 // Caps is the capability matrix the UI must expose (PRD §5).
 type Caps struct {
-	ContextWindow    int    `json:"context_window"`
-	MaxOutputTokens  int    `json:"max_output_tokens"`
-	Vision           bool   `json:"vision"`
-	Tools            bool   `json:"tools"`
-	Streaming        bool   `json:"streaming"`
-	ReasoningSupport bool   `json:"reasoning_supported"`
+	ContextWindow    int  `json:"context_window"`
+	MaxOutputTokens  int  `json:"max_output_tokens"`
+	Vision           bool `json:"vision"`
+	Tools            bool `json:"tools"`
+	Streaming        bool `json:"streaming"`
+	ReasoningSupport bool `json:"reasoning_supported"`
 	// ReasoningMode names the vendor dialect: "effort", "budget_tokens", "switch".
 	ReasoningMode string `json:"reasoning_mode,omitempty"`
 }
 
 // Params is the per-model sampling configuration.
 type Params struct {
-	Temperature    float64  `json:"temperature"`
-	TopP           float64  `json:"top_p"`
-	MaxTokens      int      `json:"max_tokens"`
-	ReasoningEffort string  `json:"reasoning_effort,omitempty"`
-	ThinkingBudget int      `json:"thinking_budget_tokens,omitempty"`
-	Stop           []string `json:"stop,omitempty"`
-	Stream         bool     `json:"stream"`
-	Seed           *int     `json:"seed,omitempty"`
+	Temperature     float64  `json:"temperature"`
+	TopP            float64  `json:"top_p"`
+	MaxTokens       int      `json:"max_tokens"`
+	ReasoningEffort string   `json:"reasoning_effort,omitempty"`
+	ThinkingBudget  int      `json:"thinking_budget_tokens,omitempty"`
+	Stop            []string `json:"stop,omitempty"`
+	Stream          bool     `json:"stream"`
+	Seed            *int     `json:"seed,omitempty"`
 }
 
 // Model is one selectable model plus its resolved capabilities.
@@ -63,7 +63,13 @@ type Model struct {
 	Caps       Caps       `json:"caps"`
 	CapsSource CapsSource `json:"caps_source"`
 	Params     Params     `json:"params"`
-	Stale      bool       `json:"stale,omitempty"`
+	// Selected is the user's allow-list bit. Only selected models are offered in
+	// the run workflow and the polish workspace; the settings page shows every
+	// discovered model so the choice is visible rather than implicit.
+	Selected bool `json:"selected,omitempty"`
+	// Stale means the endpoint no longer lists this model. It is kept (with its
+	// params and manual caps) so re-adding the model does not lose the user's work.
+	Stale bool `json:"stale,omitempty"`
 }
 
 // Config describes one endpoint.

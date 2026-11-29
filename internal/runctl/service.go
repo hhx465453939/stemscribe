@@ -96,7 +96,7 @@ func (s *Service) Start(o Options) (string, error) {
 	}
 	s.seq++
 	id := fmt.Sprintf("r-%d", s.seq)
-	total := TotalStages(separationEnabled(o.Engine))
+	total := TotalStages(separationEnabled(o.Engine), o.Polish != nil)
 	st := &Status{
 		ID:         id,
 		State:      StateQueued,

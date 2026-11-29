@@ -25,11 +25,11 @@ $web = Start-Job -ScriptBlock {
 Write-Host '== backend: go build (CLI is the current entry point) ==' -ForegroundColor Cyan
 Push-Location $repo
 try {
-    go build -o (Join-Path $repo 'dist\stemscribe.exe') ./cmd/stemscribe
+    go build -o (Join-Path $repo 'dist\stemscribe-cli.exe') ./cmd/stemscribe
     Write-Host ''
     Write-Host 'Try it:' -ForegroundColor Green
-    Write-Host ("  .\dist\stemscribe.exe probe --workdir `"{0}`"" -f $Workdir)
-    Write-Host ("  .\dist\stemscribe.exe run --input <file> --workdir `"{0}`" --duration-ms 30000" -f $Workdir)
+    Write-Host ("  .\dist\stemscribe-cli.exe probe --workdir `"{0}`"" -f $Workdir)
+    Write-Host ("  .\dist\stemscribe-cli.exe run --input <file> --workdir `"{0}`" --duration-ms 30000" -f $Workdir)
     Write-Host ''
     Write-Host 'Press Ctrl+C to stop the dev server.' -ForegroundColor DarkGray
     Receive-Job -Job $web -Wait -AutoRemoveJob

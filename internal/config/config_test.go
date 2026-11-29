@@ -7,7 +7,7 @@ import (
 )
 
 func TestDefaultsAreUsable(t *testing.T) {
-	s := Defaults(`<workdir>`)
+	s := Defaults(t.TempDir())
 	if s.Schema != CurrentSchema {
 		t.Fatalf("schema = %d, want %d", s.Schema, CurrentSchema)
 	}

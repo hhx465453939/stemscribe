@@ -55,6 +55,9 @@ type Options struct {
 	// OutputDir overrides Settings.OutputDir for this run only. Empty means "use the
 	// configured default", which itself falls back to workdir/libraries.
 	OutputDir string
+	// Polish requests the optional last stage. nil means "off" and keeps the
+	// transcript-only path byte-for-byte identical to before this change.
+	Polish *PolishOptions
 	// Emit receives pipeline events. All progress is derived from these; nothing is
 	// invented by a timer (ADR-023).
 	Emit func(pipeline.Event)
@@ -113,10 +116,13 @@ type Outcome struct {
 }
 
 // TotalStages is the progress denominator: the stages this run will actually
-// report. Polish is never part of the local path; separation counts whenever the
-// run is real, because it is a mandatory stage there (ADR-037).
-func TotalStages(separate bool) int {
-	n := len(store.StageOrder) - 1
+// report. Separation counts whenever the run is real, because it is a mandatory
+// stage there (ADR-037); polish counts only when the user switched it on.
+func TotalStages(separate, polishOn bool) int {
+	n := len(store.StageOrder) - 1 // export is owned by the CLI, not the runner
+	if polishOn {
+		n++
+	}
 	if !separate {
 		n--
 	}
@@ -264,9 +270,18 @@ func runOnce(ctx context.Context, o Options) (Outcome, error) {
 	// switch (ADR-037). Only the synthetic test double -- which cannot load a model
 	// at all -- runs without it.
 	separate := separationEnabled(kind)
+	// Polish is opt-in. A misconfigured endpoint must not fail the episode, so a
+	// build error is reported as a warning and the run continues transcript-only.
+	polisher, polishLabel, polishPrompt, polishErr := buildPolisher(layout, o.Polish, settings.LLM.PolishPrompt)
+	if polishErr != nil {
+		emitLogged(pipeline.Event{Kind: "stage.warn", Code: "LLM_NOT_CONFIGURED",
+			Note: "polishing is disabled for this run: " + polishErr.Error()})
+		polisher = nil
+	}
+	polishOn := polisher != nil
 	disabled := map[store.Stage]bool{
 		store.StageSeparate: !separate,
-		store.StagePolish:   true,
+		store.StagePolish:   !polishOn,
 	}
 
 	modelID := o.ModelID
@@ -358,6 +373,9 @@ func runOnce(ctx context.Context, o Options) (Outcome, error) {
 		"transcribe": transcribeHash + ";model=" + modelID,
 		"separate":   separationHash(sepModelID, o.SepTuning, o.ExportStems),
 	}
+	if polishOn {
+		stageParams["polish"] = polishHash(o.Polish.ProviderID, o.Polish.ModelID, polishPrompt, polishPromptHash(settings.LLM.PolishPrompt))
+	}
 
 	// Plan only after every `disabled` decision is final, or the plan resumes at a
 	// stage the runner then skips and the parameter comparison is never reached.
@@ -379,6 +397,7 @@ func runOnce(ctx context.Context, o Options) (Outcome, error) {
 		Params:     stageParams,
 		VideoID:    videoID,
 		Separate:   separate,
+		Polisher:   polisher,
 		Transcribe: pipeline.TranscribeOptions{Model: modelID, VAD: params.VAD},
 		SeparateOpts: pipeline.SeparateOptions{
 			Model: sepModelID, Arch: sepArch,
@@ -399,6 +418,7 @@ func runOnce(ctx context.Context, o Options) (Outcome, error) {
 		}
 		meta := BuildMeta(videoID, o.Title, absInput, status, engName, engVersion, backendName, modelID, sepModelID, sepVersion, separatorBackend(eng), params)
 		recordSeparateRuntime(&meta, eng, bundle, o.ExportStems)
+		recordPolishRuntime(&meta, result.Polish, polishLabel, o.Polish)
 		meta.Stages[string(result.FailedAt)] = store.StageRun{State: stageState, Message: err.Error()}
 		_ = bundle.WriteMeta(meta)
 		return out, fmt.Errorf("failed at %s: %w", result.FailedAt, err)
@@ -431,6 +451,7 @@ func runOnce(ctx context.Context, o Options) (Outcome, error) {
 
 	meta := BuildMeta(videoID, o.Title, absInput, "done", engName, engVersion, backendName, modelID, sepModelID, sepVersion, separatorBackend(eng), params)
 	recordSeparateRuntime(&meta, eng, bundle, o.ExportStems)
+	recordPolishRuntime(&meta, result.Polish, polishLabel, o.Polish)
 	for _, s := range result.Completed {
 		meta.Stages[string(s)] = store.StageRun{State: "ok"}
 	}

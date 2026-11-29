@@ -8,12 +8,14 @@ import {
   getQueue,
   getSettings,
   listCatalog,
+  listProviders,
   onFilesDropped,
   removeQueued,
   saveSettings,
   shell,
   stopQueued,
   type CatalogItemView,
+  type LlmProviderView,
   type QueueItemView,
 } from "@/lib/api";
 import type { Key } from "@/lib/i18n";
@@ -118,6 +120,13 @@ export function NewTask() {
   const [method, setMethod] = useState("");
   const [sepModels, setSepModels] = useState<CatalogItemView[]>([]);
   const [stems, setStems] = useState<string[]>([]);
+  // Stage 4 is the optional LLM polish. Its choices come from the same provider
+  // store and the same allow-list as the settings page, so "what I ticked" and
+  // "what a run can use" cannot drift apart.
+  const [providers, setProviders] = useState<LlmProviderView[]>([]);
+  const [polish, setPolish] = useState(false);
+  const [polishProvider, setPolishProvider] = useState("");
+  const [polishModel, setPolishModel] = useState("");
   const [have, setHave] = useState<string[]>([]);
   const [language, setLanguage] = useState("zh");
   const [workdir, setWorkdir] = useState("");
@@ -137,7 +146,7 @@ export function NewTask() {
 
   useEffect(() => {
     void refresh();
-    void Promise.all([getSettings(), listCatalog()]).then(([s, c]) => {
+    void Promise.all([getSettings(), listCatalog(), listProviders()]).then(([s, c, provs]) => {
       if (s) {
         setOutputDir(s.output_dir ?? "");
         setModel(s.model ?? "");
@@ -151,6 +160,19 @@ export function NewTask() {
       const seps = c.installed.filter((m) => m.kind === "separator");
       setSepModels(seps);
       setHave(c.installed.map((m) => m.id));
+      setProviders(provs);
+      // A configured provider/model that is no longer selectable stays visible as
+      // a placeholder below; guessing a replacement would silently change where
+      // the transcript is sent.
+      const chosenProvider =
+        provs.find((p) => p.id === (s?.polish_provider ?? "")) ??
+        provs.find((p) => p.models.some((m) => m.selected && !m.stale));
+      setPolish(s?.polish ?? false);
+      setPolishProvider(chosenProvider?.id ?? "");
+      const chosenModel =
+        chosenProvider?.models.find((m) => m.id === (s?.polish_model ?? "") && m.selected && !m.stale) ??
+        chosenProvider?.models.find((m) => m.selected && !m.stale);
+      setPolishModel(chosenModel?.id ?? "");
       const configured = s?.separator ?? "";
       setSeparator(configured);
       // The configured model's declared stems are the default retention set; the
@@ -195,6 +217,27 @@ export function NewTask() {
   // the checkboxes cannot offer a track the engine would never write. Stable in a
   // memo so the run callback does not see a new array on every render.
   const stemChoices = useMemo(() => selectedSep?.stems ?? [], [selectedSep]);
+
+  const polishProviders = useMemo(
+    () => providers.filter((p) => p.models.some((m) => m.selected && !m.stale)),
+    [providers],
+  );
+  const polishModels = useMemo(
+    () =>
+      providers
+        .find((p) => p.id === polishProvider)
+        ?.models.filter((m) => m.selected && !m.stale) ?? [],
+    [providers, polishProvider],
+  );
+  const polishHost = useMemo(() => {
+    const base = providers.find((p) => p.id === polishProvider)?.base_url ?? "";
+    if (base === "") return "";
+    try {
+      return new URL(base).host;
+    } catch {
+      return base;
+    }
+  }, [providers, polishProvider]);
 
   // Families present among the installed separators, in the order the desktop
   // tools list them. Unknown architectures still appear, after the known ones.
@@ -348,6 +391,9 @@ export function NewTask() {
         // default and avoids sending a stale set when the model is unknown here.
         stems: stemChoices.length > 0 ? stems : [],
         params: { ...readParams(), input_language: language },
+        polish,
+        polishProvider,
+        polishModel,
       });
       if (res.error) {
         setError(res.error);
@@ -372,7 +418,7 @@ export function NewTask() {
     } finally {
       setBusy(false);
     }
-  }, [busy, manual, staged, outputDir, model, separator, stems, stemChoices, language, refresh, t]);
+  }, [busy, manual, staged, outputDir, model, separator, stems, stemChoices, language, polish, polishProvider, polishModel, refresh, t]);
 
   const stop = useCallback(
     async (id: string) => {
@@ -397,13 +443,21 @@ export function NewTask() {
   const persist = useCallback(async () => {
     // Saving here also makes the stage-1 choice the default for future runs; the
     // Models page shows the same value, so the two cannot disagree.
-    const res = await saveSettings({ output_dir: outputDir, model, separator });
+    const res = await saveSettings({
+      output_dir: outputDir,
+      model,
+      separator,
+      polish,
+      polish_provider: polishProvider,
+      polish_model: polishModel,
+    });
     if (res.error) setError(res.error);
     else setNotice(t("task.saved"));
-  }, [outputDir, model, separator, t]);
+  }, [outputDir, model, separator, polish, polishProvider, polishModel, t]);
 
   const totalStaged = staged.length + manual.split("\n").filter((s) => s.trim() !== "").length;
-  const ready = totalStaged > 0 && missing.length === 0 && !busy;
+  const polishReady = !polish || (polishProvider !== "" && polishModel !== "");
+  const ready = totalStaged > 0 && missing.length === 0 && !busy && polishReady;
 
   const changeSeparator = useCallback(
     (id: string) => {
@@ -428,14 +482,38 @@ export function NewTask() {
     [sepModels],
   );
 
-  const toggleStem = useCallback((stem: string) => {
-    // vocals is what the transcript is made from; refusing the uncheck is kinder
+  const toggleStem = useCallback((stem: string) => {    // vocals is what the transcript is made from; refusing the uncheck is kinder
     // than letting the run fail after separation.
     if (stem === "vocals") return;
     setStems((prev) =>
       prev.includes(stem) ? prev.filter((s) => s !== stem) : [...prev, stem],
     );
   }, []);
+
+  const togglePolish = useCallback(
+    (on: boolean) => {
+      setPolish(on);
+      if (!on) return;
+      const pid = polishProvider !== "" ? polishProvider : (polishProviders[0]?.id ?? "");
+      setPolishProvider(pid);
+      if (polishModel === "") {
+        const first =
+          providers.find((p) => p.id === pid)?.models.find((m) => m.selected && !m.stale)?.id ?? "";
+        setPolishModel(first);
+      }
+    },
+    [polishProvider, polishProviders, polishModel, providers],
+  );
+
+  const changePolishProvider = useCallback(
+    (id: string) => {
+      setPolishProvider(id);
+      const first =
+        providers.find((p) => p.id === id)?.models.find((m) => m.selected && !m.stale)?.id ?? "";
+      setPolishModel(first);
+    },
+    [providers],
+  );
 
   const stateLabel = (item: QueueItemView): string => {
     switch (item.state) {
@@ -465,6 +543,7 @@ export function NewTask() {
   return (
     <>
       <div className="panel stack">
+        <p className="block-label">01 · {t("task.sectionInput")}</p>
         <section className="dropzone" aria-label={t("task.dropTitle")}>
           <p className="dropzone__title">{t("task.dropTitle")}</p>
           <p className="mono muted dropzone__hint">{t("task.dropHint")}</p>
@@ -518,72 +597,7 @@ export function NewTask() {
           </p>
         )}
 
-        <div className="row" style={{ gap: "var(--sp-6)", flexWrap: "wrap" }}>
-          <label className="row" style={{ gap: "var(--sp-2)", flex: "1 1 420px", minWidth: 0 }}>
-            <span className="mono muted" style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
-              {t("task.outputDir")}
-            </span>
-            <input
-              className="input"
-              value={outputDir}
-              onChange={(e) => setOutputDir(e.target.value)}
-              placeholder="D:\\transcripts"
-              spellCheck={false}
-            />
-            <button type="button" className="btn" onClick={() => void chooseOutput()}>
-              {t("task.outputPick")}
-            </button>
-            <button type="button" className="btn" onClick={() => void openOutput()}>
-              {t("task.outputOpen")}
-            </button>
-          </label>
-
-          <label className="row" style={{ gap: "var(--sp-2)" }}>
-            <span className="mono muted" style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
-              {t("task.model")}
-            </span>
-            <select
-              className="input"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              aria-label={t("task.model")}
-            >
-              <option value="">—</option>
-              {installed.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name || m.id}
-                </option>
-              ))}
-              {/* The configured model may not be installed. Showing a blank control made
-                  it look broken; naming it explains why the run will substitute another
-                  model (the backend does exactly that and logs MODEL_SUBSTITUTED). */}
-              {model !== "" && !installed.some((m) => m.id === model) ? (
-                <option value={model}>{`${model} · ${t("task.modelMissing")}`}</option>
-              ) : null}
-            </select>
-          </label>
-
-          <label className="row" style={{ gap: "var(--sp-2)" }}>
-            <span className="mono muted" style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
-              {t("task.language")}
-            </span>
-            <select
-              className="input"
-              value={language}
-              onChange={(e) => changeLanguage(e.target.value)}
-              aria-label={t("task.language")}
-            >
-              <option value="zh">{t("task.langZh")}</option>
-              <option value="en">{t("task.langEn")}</option>
-              <option value="auto">{t("task.langAuto")}</option>
-            </select>
-          </label>
-
-          <button type="button" className="btn" onClick={() => void persist()}>
-            {t("task.saveSettings")}
-          </button>
-        </div>
-
+        <p className="block-label">02 · {t("task.sectionSeparate")}</p>
         <div
           className="row"
           style={{ gap: "var(--sp-6)", flexWrap: "wrap", alignItems: "center" }}
@@ -701,9 +715,144 @@ export function NewTask() {
           {t("task.stemsHint")}
         </p>
 
+        <p className="block-label">03 · {t("task.sectionTranscribe")}</p>
+        <div className="row" style={{ gap: "var(--sp-6)", flexWrap: "wrap" }}>
+          <label className="row" style={{ gap: "var(--sp-2)", flex: "1 1 420px", minWidth: 0 }}>
+            <span className="mono muted" style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
+              {t("task.outputDir")}
+            </span>
+            <input
+              className="input"
+              value={outputDir}
+              onChange={(e) => setOutputDir(e.target.value)}
+              placeholder="D:\\transcripts"
+              spellCheck={false}
+            />
+            <button type="button" className="btn" onClick={() => void chooseOutput()}>
+              {t("task.outputPick")}
+            </button>
+            <button type="button" className="btn" onClick={() => void openOutput()}>
+              {t("task.outputOpen")}
+            </button>
+          </label>
+
+          <label className="row" style={{ gap: "var(--sp-2)" }}>
+            <span className="mono muted" style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
+              {t("task.model")}
+            </span>
+            <select
+              className="input"
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              aria-label={t("task.model")}
+            >
+              <option value="">—</option>
+              {installed.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name || m.id}
+                </option>
+              ))}
+              {/* The configured model may not be installed. Showing a blank control made
+                  it look broken; naming it explains why the run will substitute another
+                  model (the backend does exactly that and logs MODEL_SUBSTITUTED). */}
+              {model !== "" && !installed.some((m) => m.id === model) ? (
+                <option value={model}>{`${model} · ${t("task.modelMissing")}`}</option>
+              ) : null}
+            </select>
+          </label>
+
+          <label className="row" style={{ gap: "var(--sp-2)" }}>
+            <span className="mono muted" style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
+              {t("task.language")}
+            </span>
+            <select
+              className="input"
+              value={language}
+              onChange={(e) => changeLanguage(e.target.value)}
+              aria-label={t("task.language")}
+            >
+              <option value="zh">{t("task.langZh")}</option>
+              <option value="en">{t("task.langEn")}</option>
+              <option value="auto">{t("task.langAuto")}</option>
+            </select>
+          </label>
+
+          <button type="button" className="btn" onClick={() => void persist()}>
+            {t("task.saveSettings")}
+          </button>
+        </div>
+
         <p className="mono muted" style={{ margin: 0 }}>
           {t("task.outputDirHint")}
         </p>
+
+        <p className="block-label">04 · {t("task.sectionPolish")}</p>
+        <div className="row toolbar--wrap">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={polish}
+              onChange={(e) => togglePolish(e.target.checked)}
+            />
+            <span>{t("task.polishEnable")}</span>
+          </label>
+          <span className="mono muted">{t("task.polishHint")}</span>
+        </div>
+
+        {polish ? (
+          <div className="row toolbar--wrap">
+            <label className="row" style={{ gap: "var(--sp-2)" }}>
+              <span className="mono muted" style={{ whiteSpace: "nowrap" }}>
+                {t("task.polishProvider")}
+              </span>
+              <select
+                className="input"
+                value={polishProvider}
+                onChange={(e) => changePolishProvider(e.target.value)}
+                aria-label={t("task.polishProvider")}
+              >
+                {polishProviders.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label || p.id}
+                  </option>
+                ))}
+                {polishProvider !== "" && !polishProviders.some((p) => p.id === polishProvider) ? (
+                  <option value={polishProvider}>{polishProvider} · {t("task.polishNoModels")}</option>
+                ) : null}
+              </select>
+            </label>
+
+            <label className="row" style={{ gap: "var(--sp-2)" }}>
+              <span className="mono muted" style={{ whiteSpace: "nowrap" }}>
+                {t("task.polishModel")}
+              </span>
+              <select
+                className="input"
+                value={polishModel}
+                onChange={(e) => setPolishModel(e.target.value)}
+                aria-label={t("task.polishModel")}
+              >
+                {polishModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.id}
+                  </option>
+                ))}
+                {polishModel !== "" && !polishModels.some((m) => m.id === polishModel) ? (
+                  <option value={polishModel}>{polishModel} · {t("task.polishNoModels")}</option>
+                ) : null}
+              </select>
+            </label>
+
+            {polishModels.length === 0 ? (
+              <Link href="/settings" className="mono">
+                {t("task.polishNoModels")} · {t("task.polishGoSettings")}
+              </Link>
+            ) : null}
+            {polishHost !== "" ? (
+              <span className="mono muted">{t("task.polishExternal", { host: polishHost })}</span>
+            ) : null}
+          </div>
+        ) : null}
 
         <details className="manual-paths">
           <summary className="mono muted">{t("task.manualPaths")}</summary>

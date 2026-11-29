@@ -42,7 +42,6 @@ export interface ModelCaps {
   streaming: boolean;
   reasoning_supported: boolean;
   reasoning_mode?: string;
-  caps_source: "registry" | "probe" | "manual";
 }
 
 export interface ModelParams {
@@ -56,7 +55,64 @@ export interface ModelParams {
 export interface ProviderModel {
   id: string;
   caps: ModelCaps;
+  /** Goes with the model, not with the caps object: the Go API emits it at the
+   *  model level, and putting it inside `caps` made every badge read `undefined`. */
+  caps_source: "registry" | "probe" | "manual";
   params: ModelParams;
+}
+
+/** One model as configured for a provider (the settings page checklist). */
+export interface LlmModelView extends ProviderModel {
+  display?: string;
+  selected?: boolean;
+  stale?: boolean;
+}
+
+/** A configured endpoint. `has_secret` is the only trace of the key. */
+export interface LlmProviderView {
+  id: string;
+  label: string;
+  kind: "openai_compat" | "anthropic";
+  base_url: string;
+  timeout_s: number;
+  enabled: boolean;
+  insecure_tls: boolean;
+  extra_headers?: Record<string, string>;
+  models: LlmModelView[];
+  has_secret: boolean;
+  secrets_persisted: boolean;
+}
+
+export interface LlmTestResult {
+  ok: boolean;
+  latency_ms: number;
+  model_count: number;
+  message: string;
+  error_kind?: string;
+  status?: number;
+}
+
+/** Standalone polish workspace job. */
+export interface PolishStatus {
+  id: string;
+  state: "queued" | "running" | "done" | "failed" | "canceled";
+  input_path?: string;
+  title: string;
+  provider: string;
+  provider_label?: string;
+  model: string;
+  prompt_id?: string;
+  output_path?: string;
+  meta_path?: string;
+  message?: string;
+  percent: number;
+  blocks: number;
+  degraded: number;
+  invented: number;
+  elapsed_ms: number;
+  started_at: string;
+  ended_at?: string;
+  preview?: string;
 }
 
 interface Bridge {
@@ -216,6 +272,11 @@ export async function enqueue(
     /** Stems to keep after separation; empty keeps everything the model produces. */
     stems?: string[];
     params?: Record<string, string>;
+    /** Optional last stage. */
+    polish?: boolean;
+    polishProvider?: string;
+    polishModel?: string;
+    polishPrompt?: string;
   } = {},
 ): Promise<{ added?: number; rejected?: string[]; error?: string }> {
   try {
@@ -229,6 +290,10 @@ export async function enqueue(
         separator: opts.separator ?? "",
         stems: opts.stems ?? [],
         params: opts.params ?? {},
+        polish: opts.polish ?? false,
+        polish_provider: opts.polishProvider ?? "",
+        polish_model: opts.polishModel ?? "",
+        polish_prompt: opts.polishPrompt ?? "",
       }),
     });
     const body = (await res.json().catch(() => ({}))) as {
@@ -279,6 +344,18 @@ export interface SettingsView {
   model: string;
   /** UVR5 separation model. Separate from the transcription model on purpose. */
   separator?: string;
+  /** Optional last stage: polish the transcript with an LLM. */
+  polish?: boolean;
+  polish_provider?: string;
+  polish_model?: string;
+  polish_prompt?: string;
+  /** Effective editable prompt (custom text, or the embedded default). */
+  polish_prompt_text?: string;
+  /** The embedded default, so the UI can reset without hardcoding it. */
+  polish_prompt_default?: string;
+  polish_prompt_custom?: boolean;
+  /** Default folder for the standalone polish workspace. */
+  llm_output_dir?: string;
   workdir: string;
 }
 
@@ -296,6 +373,12 @@ export async function saveSettings(patch: {
   output_dir?: string;
   model?: string;
   separator?: string;
+  polish?: boolean;
+  polish_provider?: string;
+  polish_model?: string;
+  polish_prompt?: string;
+  polish_prompt_text?: string;
+  llm_output_dir?: string;
 }): Promise<{ error?: string }> {
   try {
     const res = await fetch("/api/settings", {
@@ -311,12 +394,184 @@ export async function saveSettings(patch: {
   }
 }
 
+// ---- LLM providers (settings page) ----
+
+export interface ProviderInput {
+  id: string;
+  label: string;
+  kind: "openai_compat" | "anthropic";
+  base_url: string;
+  timeout_s: number;
+  enabled: boolean;
+  insecure_tls?: boolean;
+  /** Omit to keep the stored key; empty string removes it. A value replaces it. */
+  api_key?: string;
+}
+
+export async function listProviders(): Promise<LlmProviderView[]> {
+  try {
+    const res = await fetch("/api/llm/providers", { cache: "no-store" });
+    if (!res.ok) return [];
+    const body = (await res.json()) as { providers?: LlmProviderView[] };
+    return body.providers ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveProvider(
+  input: ProviderInput,
+): Promise<{ provider?: LlmProviderView; error?: string }> {
+  try {
+    const res = await fetch("/api/llm/providers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const body = (await res.json().catch(() => ({}))) as LlmProviderView & { error?: string };
+    if (!res.ok) return { error: body.error || `HTTP ${res.status}` };
+    return { provider: body };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export async function removeProvider(id: string): Promise<{ error?: string }> {
+  try {
+    const res = await fetch(`/api/llm/providers/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (res.ok || res.status === 204) return {};
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    return { error: body.error || `HTTP ${res.status}` };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export async function testProvider(
+  id: string,
+): Promise<{ result?: LlmTestResult; error?: string }> {
+  try {
+    const res = await fetch(`/api/llm/providers/${encodeURIComponent(id)}/test`, { method: "POST" });
+    const body = (await res.json().catch(() => ({}))) as LlmTestResult & { error?: string };
+    if (!res.ok) return { error: body.error || `HTTP ${res.status}` };
+    return { result: body };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export async function refreshProvider(
+  id: string,
+): Promise<{ provider?: LlmProviderView; error?: string; kind?: string }> {
+  try {
+    const res = await fetch(`/api/llm/providers/${encodeURIComponent(id)}/refresh`, {
+      method: "POST",
+    });
+    const body = (await res.json().catch(() => ({}))) as LlmProviderView & {
+      error?: string;
+      kind?: string;
+    };
+    if (!res.ok) return { error: body.error || `HTTP ${res.status}`, kind: body.kind };
+    return { provider: body };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export async function selectProviderModels(
+  id: string,
+  selected: string[],
+): Promise<{ provider?: LlmProviderView; error?: string }> {
+  try {
+    const res = await fetch(`/api/llm/providers/${encodeURIComponent(id)}/models`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ selected }),
+    });
+    const body = (await res.json().catch(() => ({}))) as LlmProviderView & { error?: string };
+    if (!res.ok) return { error: body.error || `HTTP ${res.status}` };
+    return { provider: body };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export async function addProviderModel(
+  id: string,
+  modelId: string,
+  display: string,
+): Promise<{ provider?: LlmProviderView; error?: string }> {
+  try {
+    const res = await fetch(`/api/llm/providers/${encodeURIComponent(id)}/models`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: modelId, display }),
+    });
+    const body = (await res.json().catch(() => ({}))) as LlmProviderView & { error?: string };
+    if (!res.ok) return { error: body.error || `HTTP ${res.status}` };
+    return { provider: body };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+// ---- Standalone polish workspace ----
+
+export interface PolishRequest {
+  input_path?: string;
+  text?: string;
+  provider: string;
+  model: string;
+  prompt_id?: string;
+  output_dir?: string;
+}
+
+export async function startPolish(
+  req: PolishRequest,
+): Promise<{ id?: string; error?: string }> {
+  try {
+    const res = await fetch("/api/llm/polish", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+    });
+    const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
+    if (!res.ok) return { error: body.error || `HTTP ${res.status}` };
+    return body;
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export async function getPolishJob(id?: string): Promise<PolishStatus | null> {
+  try {
+    const url = id ? `/api/llm/polish/${encodeURIComponent(id)}` : "/api/llm/polish";
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) return null;
+    return (await res.json()) as PolishStatus;
+  } catch {
+    return null;
+  }
+}
+
+export async function stopPolishJob(id: string): Promise<{ error?: string }> {
+  try {
+    const res = await fetch(`/api/llm/polish/${encodeURIComponent(id)}/stop`, { method: "POST" });
+    if (res.ok) return {};
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    return { error: body.error || `HTTP ${res.status}` };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 /** Interface a native shell exposes; absent in a plain browser. */
-export interface ShellBridge {
-  PickFiles?: () => Promise<string[]>;
+export interface ShellBridge {  PickFiles?: () => Promise<string[]>;
+  PickTextFiles?: () => Promise<string[]>;
   PickFolder?: (initial?: string) => Promise<string>;
   StatFiles?: (paths: string[]) => Promise<{ path: string; size: number; error?: string }[]>;
   OpenFolder?: (path: string) => Promise<void>;
+  OpenContainingFolder?: (path: string) => Promise<void>;
 }
 
 export function shell(): ShellBridge | null {
@@ -391,10 +646,9 @@ export async function listTasks(): Promise<TaskView[]> {
   }
 }
 
-// Empty on purpose. The LLM provider layer is not implemented yet (CHG-0004), and
-// listing invented models with invented context windows is indistinguishable from a
-// working provider to anyone reading the screen. An empty list plus an explicit
-// "not implemented" note is the honest state.
+// Empty on purpose. The LLM provider layer is configured by the user at runtime
+// (settings → Provider); there is no shipped demo endpoint, and inventing one with
+// a fake context window would be indistinguishable from a working provider.
 export const demoModels: ProviderModel[] = [];
 
 export function formatContextWindow(n: number): string {

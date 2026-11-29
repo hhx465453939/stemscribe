@@ -99,7 +99,7 @@ manual_override 永远赢；其余字段按 ① → ② 顺序填充
 
 > **`reasoning` 是最容易踩坑的字段**：三家语义完全不同（OpenAI 的 effort 档位 / Anthropic 的 token 预算 / 开源模型的 `enable_thinking` 开关）。适配器内部统一成 `enum{off,low,medium,high} | budget_tokens`，投影时按 provider 能力翻译；无法翻译则置灰并在悬浮说明写「该端点不支持推理深度控制」。
 
-## 5. 刷新模型列表（F-07 的交互契约）
+## 5. 刷新模型列表（F-07 的交互契约，CHG-0020 已实现）
 
 ```
 点击 [刷新] →
@@ -232,3 +232,62 @@ assert.Contains(t, mockLastRequest.Temperature, 0.3)      // 参数透传
 assert.Equal(t, 4096, mockLastRequest.MaxTokens)
 assert.Equal(t, []string{"00:00:03","00:00:07"}, anchorsOf(out))  // 锚点守恒
 ```
+
+## 13. 实现状态与接口（CHG-0020）
+
+> 前 12 节是设计契约；本节记录它落到代码后的真实入口，避免文档继续声称「未实现」。
+
+### 13.1 代码位置
+
+| 层 | 包 | 职责 |
+|---|---|---|
+| 配置与密钥 | `internal/llmstore` | `providers.json` 持久化、DPAPI `secrets.bin`、刷新合并、勾选白名单、连接测试 |
+| 润色核心 | `internal/polish` | 内置 `clean-transcript@1`、分块、锚点守恒、降级统计、重试 |
+| 独立工作台 | `internal/llmctl` | 文本/SRT/VTT/JSON 解析、串行任务、进度、取消、`polished-*.md` + `.meta.json` |
+| 工作流接线 | `internal/pipeline`、`internal/runctl` | 可选 polish 阶段、失败非致命、阶段哈希、provenance |
+| 控制面 | `internal/webapi` | `/api/llm/*` 与 `/api/queue` 的润色字段 |
+| 界面 | `frontend/app/settings`、`frontend/app/polish`、`frontend/app/components/NewTask.tsx` | 配置/验证/刷新/搜索/勾选、工作台、任务级第 4 阶段 |
+
+### 13.2 HTTP 接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/api/llm/providers` | 端点列表；只含 `has_secret`，永不返回密钥 |
+| `POST` | `/api/llm/providers` | 新增/修改；`api_key` 省略=保留原密钥，空串=删除 |
+| `DELETE` | `/api/llm/providers/{id}` | 删除端点及其密钥 |
+| `POST` | `/api/llm/providers/{id}/test` | 验证连接；返回 `ok/latency_ms/model_count/error_kind/message` |
+| `POST` | `/api/llm/providers/{id}/refresh` | 拉取模型并合并；已存在模型保留参数/能力/勾选，消失的标 `stale` |
+| `PUT` | `/api/llm/providers/{id}/models` | 保存勾选集（`{"selected":[...]}`） |
+| `POST` | `/api/llm/providers/{id}/models` | 手动添加模型（Anthropic 与隐藏模型的兜底） |
+| `POST` | `/api/llm/polish` | 启动工作台任务；一次一个 |
+| `GET` | `/api/llm/polish` / `/{id}` | 最近任务 / 指定任务的状态与预览 |
+| `POST` | `/api/llm/polish/{id}/stop` | 停止 |
+
+### 13.3 CLI
+
+```powershell
+stemscribe llm add    -id local -url http://127.0.0.1:8080/v1 [-key <key>]
+stemscribe llm list
+stemscribe llm test   -id local
+stemscribe llm models -id local -refresh [-select a,b]
+stemscribe llm polish (-file x.srt | -text "...") -provider local -model a
+```
+
+CLI 与界面共用同一 store 与同一任务服务；命令通过不等于另一套实现通过。
+
+### 13.4 已实现的硬约束
+
+1. **勾选集 = 白名单**：新建任务与工作台的下拉只列 `selected && !stale`；当前配置若不在其中，保留占位并禁止开始，不静默替换。
+2. **刷新不丢用户数据**：`MergeModels` 保留已有 `params/caps/caps_source/selected`；端点不再返回的模型标 `stale` 而不是删除。
+3. **锚点守恒**：按锚点合并而不是按行号；缺锚点的行回退原文并计入 `degraded`，模型自造锚点计入 `invented` 并丢弃。
+4. **失败隔离**：只有全部块都失败才返回错误；pipeline 把它转成 `stage.warn`，不 MarkDone、不失败整集。
+5. **可复现**：`polishHash(provider, model, promptID, promptHash)` 进入 checkpoint 参数；换模型只重跑润色。产物 meta 记录 provider/model/prompt_id/prompt_hash/usage/degraded。
+6. **密钥不回显**：所有 API 只回 `has_secret`；非 Windows 无密钥库时明确提示「仅本次运行有效」，不回退明文。
+7. **提示词可编辑**：设置页正文存 `settings.llm.polish_prompt`，空=内置 `internal/polish/default_prompt.md`；anchored 模式在用户模板后追加锚点硬契约，`prompt_id/prompt_hash` 进阶段哈希与产物。
+
+### 13.5 已知边界
+
+- Anthropic 协议没有模型列表：`refresh` 返回明确错误，模型需手动添加。
+- 工作台的纯文本模式不产生时间戳；只有 SRT/VTT/JSON 输入走锚点守恒。
+- 自定义提示词只支持「当前一份」；不做多模板/版本库/对比视图。内置模板与锚点契约的 hash 由 `prompt_hash` 固定。
+- 模板里的 OutputFormat 要求摘要/要点；锚点模式只保证锚点正文，非锚点区块由模型输出，客户端不校验其事实性。

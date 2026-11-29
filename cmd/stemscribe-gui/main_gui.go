@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 
 	"github.com/hhx465453939/stemscribe/internal/config"
 	"github.com/hhx465453939/stemscribe/internal/runctl"
@@ -27,7 +28,7 @@ import (
 )
 
 // version is stamped at build time via -ldflags "-X main.version=..."
-var version = "0.0.1-dev"
+var version = "0.1.0"
 
 // App is the binding surface exposed to the UI as window.go.main.App.
 type App struct {
@@ -39,8 +40,7 @@ func (a *App) startup(ctx context.Context) { a.ctx = ctx }
 // Version is read by the settings page.
 func (a *App) Version() string { return version }
 
-// PickFiles opens the native multi-file picker.
-//
+// PickFiles opens the native multi-file picker.//
 // This exists because a browser cannot hand us an absolute path: the file input gives
 // bytes, and copying a multi-gigabyte video through the page just to learn its name
 // would be the wrong solution. Only the desktop window can do this properly.
@@ -49,6 +49,18 @@ func (a *App) PickFiles() ([]string, error) {
 		Title: "Select media files",
 		Filters: []runtime.FileFilter{
 			{DisplayName: "Media", Pattern: "*.mp4;*.mkv;*.mov;*.webm;*.avi;*.wav;*.mp3;*.m4a;*.flac"},
+		},
+	})
+}
+
+// PickTextFiles is the transcript picker for the polish workspace. It is a
+// separate method (not a filter on PickFiles) because the media picker must keep
+// offering video/audio only: mixing the two lists makes both harder to use.
+func (a *App) PickTextFiles() ([]string, error) {
+	return runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Select text or transcript files",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "Text and transcripts", Pattern: "*.txt;*.md;*.srt;*.vtt;*.json"},
 		},
 	})
 }
@@ -97,6 +109,24 @@ func (a *App) OpenFolder(path string) error {
 		return fmt.Errorf("folder is gone: %w", err)
 	}
 	return exec.Command("explorer", path).Start()
+}
+
+// OpenContainingFolder reveals where an input file lives. The workspace needs
+// this for "open the folder I uploaded from", which is a different action from
+// opening the output folder.
+func (a *App) OpenContainingFolder(path string) error {
+	if path == "" {
+		return fmt.Errorf("empty path")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("file is gone: %w", err)
+	}
+	dir := path
+	if !info.IsDir() {
+		dir = filepath.Dir(path)
+	}
+	return a.OpenFolder(dir)
 }
 
 func main() {

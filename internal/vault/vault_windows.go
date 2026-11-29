@@ -23,6 +23,10 @@ var (
 	procLocalFree          = kernel32.NewProc("LocalFree")
 )
 
+// ErrUnsupported mirrors the non-Windows definition; callers use one name on
+// every platform even though only the non-Windows build can actually hit it.
+var ErrUnsupported = errors.New("secret storage is only implemented for windows")
+
 type dataBlob struct {
 	cbData uint32
 	pbData *byte

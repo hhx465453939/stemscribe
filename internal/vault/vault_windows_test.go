@@ -8,7 +8,7 @@ import (
 )
 
 func TestProtectUnprotectRoundTrip(t *testing.T) {
-	secret := []byte("sk-test-placeholder-not-a-real-key")
+	secret := []byte("placeholder-not-a-real-key")
 	ct, err := Protect(secret)
 	if err != nil {
 		t.Fatalf("protect: %v", err)

@@ -8,6 +8,7 @@ import { usePrefs } from "./Providers";
 const items = [
   { href: "/", key: "nav.newTask" },
   { href: "/library", key: "nav.library" },
+  { href: "/polish", key: "nav.polish" },
   { href: "/models", key: "nav.models" },
   { href: "/params", key: "nav.params" },
   { href: "/settings", key: "nav.settings" },
