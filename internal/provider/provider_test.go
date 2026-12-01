@@ -398,6 +398,173 @@ func TestExtraHeadersCannotShadowAuth(t *testing.T) {
 	}
 }
 
+
+// CHG-0025 AC-01: a 2xx with no answer text must not be a silent success.
+func TestChatEmptyContentIsEmptyOutput(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"","reasoning_content":"let me think about this"},"finish_reason":"length"}],"usage":{"prompt_tokens":2109,"completion_tokens":256}}`))
+	}))
+	defer srv.Close()
+
+	c, _ := New(Config{BaseURL: srv.URL + "/v1", APIKey: "k"})
+	_, err := c.Chat(context.Background(), "mock-model", []Message{{Role: "user", Content: "go"}}, Params{}, nil)
+	var perr *Error
+	if !asProviderError(err, &perr) {
+		t.Fatalf("err = %v, want *Error", err)
+	}
+	if perr.Kind != ErrEmptyOutput {
+		t.Fatalf("kind = %s, want %s", perr.Kind, ErrEmptyOutput)
+	}
+	if !strings.Contains(perr.Message, "finish_reason=length") {
+		t.Errorf("message lost the evidence: %q", perr.Message)
+	}
+	if !strings.Contains(perr.Message, "reasoning_content=") {
+		t.Errorf("message should mention reasoning tokens: %q", perr.Message)
+	}
+	if perr.Retryable() {
+		t.Error("empty output must not be retried without raising the budget")
+	}
+}
+
+// CHG-0025 AC-04: some gateways put the error inside a 200 response.
+func TestChatUpstreamErrorIn200(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"error":{"code":null,"message":"WorkBuddy: sign in again","type":"api_error"}}`))
+	}))
+	defer srv.Close()
+
+	c, _ := New(Config{BaseURL: srv.URL + "/v1", APIKey: "k"})
+	_, err := c.Chat(context.Background(), "mock-model", []Message{{Role: "user", Content: "go"}}, Params{}, nil)
+	var perr *Error
+	if !asProviderError(err, &perr) {
+		t.Fatalf("err = %v, want *Error", err)
+	}
+	if perr.Kind != ErrUpstream {
+		t.Fatalf("kind = %s, want %s", perr.Kind, ErrUpstream)
+	}
+	if !strings.Contains(perr.Message, "WorkBuddy") {
+		t.Errorf("provider message lost: %q", perr.Message)
+	}
+}
+
+// CHG-0025 AC-02: a 5xx with a structured error is the provider's fault, not the
+// network's, and retrying it only wastes the user's time.
+func TestStatusErrorUpstream(t *testing.T) {
+	err := statusError(http.StatusBadGateway, []byte(`{"error":{"message":"WorkBuddy: sign in again","type":"api_error"}}`))
+	var perr *Error
+	if !asProviderError(err, &perr) {
+		t.Fatalf("err = %v, want *Error", err)
+	}
+	if perr.Kind != ErrUpstream {
+		t.Fatalf("kind = %s, want %s", perr.Kind, ErrUpstream)
+	}
+	if perr.Retryable() {
+		t.Error("upstream failures must not be retried")
+	}
+}
+
+// CHG-0025 AC-03: a bare 5xx is still a network failure and stays retryable.
+func TestStatusErrorServerWithoutBody(t *testing.T) {
+	err := statusError(http.StatusBadGateway, []byte("<html>bad gateway</html>"))
+	var perr *Error
+	if !asProviderError(err, &perr) {
+		t.Fatalf("err = %v, want *Error", err)
+	}
+	if perr.Kind != ErrNetwork {
+		t.Fatalf("kind = %s, want %s", perr.Kind, ErrNetwork)
+	}
+	if !perr.Retryable() {
+		t.Error("a bare 5xx should stay retryable")
+	}
+}
+
+
+// CHG-0025: a 402 forwarded from an upstream provider is a provider problem,
+// not a malformed request.
+func TestStatusErrorPaymentRequiredIsUpstream(t *testing.T) {
+	err := statusError(http.StatusPaymentRequired, []byte(`{"error":{"message":"SiliconFlow: account balance is insufficient","type":"api_error"}}`))
+	var perr *Error
+	if !asProviderError(err, &perr) {
+		t.Fatalf("err = %v, want *Error", err)
+	}
+	if perr.Kind != ErrUpstream {
+		t.Fatalf("kind = %s, want %s", perr.Kind, ErrUpstream)
+	}
+	if perr.Retryable() {
+		t.Error("quota failures must not be retried")
+	}
+}
+
+// CHG-0025: a plain validation error must stay a request error so the user is
+// not sent to check provider sign-in for a bad payload.
+func TestStatusErrorValidationStaysFormat(t *testing.T) {
+	err := statusError(http.StatusBadRequest, []byte(`{"error":{"message":"messages must be a non-empty array","type":"invalid_request_error"}}`))
+	var perr *Error
+	if !asProviderError(err, &perr) {
+		t.Fatalf("err = %v, want *Error", err)
+	}
+	if perr.Kind != ErrFormat {
+		t.Fatalf("kind = %s, want %s", perr.Kind, ErrFormat)
+	}
+}
+
+// CHG-0025: an unknown 4xx is a request problem, not a transport problem.
+func TestStatusErrorClientErrorIsFormat(t *testing.T) {
+	err := statusError(http.StatusUnprocessableEntity, []byte(`{"error":{"message":"bad field"}}`))
+	var perr *Error
+	if !asProviderError(err, &perr) {
+		t.Fatalf("err = %v, want *Error", err)
+	}
+	if perr.Kind != ErrFormat {
+		t.Fatalf("kind = %s, want %s", perr.Kind, ErrFormat)
+	}
+	if perr.Retryable() {
+		t.Error("a 4xx request error must not be retried")
+	}
+}
+
+
+// CHG-0025 AC-11: the endpoint publishes capability facts; they must survive.
+func TestListModelsDetailedReadsCaps(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("{\"data\":[{\"id\":\"opencode-go/ds\",\"display_name\":\"DeepSeek V4.1 Flash\",\"context_window\":1000000,\"max_output_tokens\":384000,\"reasoning\":true,\"tool_call\":true,\"modalities\":{\"input\":[\"text\",\"image\"]}}]}"))
+	}))
+	defer srv.Close()
+
+	c, _ := New(Config{BaseURL: srv.URL + "/v1", APIKey: "k"})
+	infos, err := c.ListModelsDetailed(context.Background())
+	if err != nil {
+		t.Fatalf("ListModelsDetailed: %v", err)
+	}
+	if len(infos) != 1 {
+		t.Fatalf("infos = %d, want 1", len(infos))
+	}
+	m := infos[0]
+	if m.ContextWindow != 1000000 || m.MaxOutput != 384000 {
+		t.Fatalf("caps lost: %+v", m)
+	}
+	if !m.Reasoning || !m.Vision || !m.Tools {
+		t.Fatalf("flags lost: %+v", m)
+	}
+	if m.Display != "DeepSeek V4.1 Flash" {
+		t.Fatalf("display = %q", m.Display)
+	}
+}
+
+// CHG-0025 AC-12: "whole output spent on reasoning" is recoverable, not an
+// upstream outage.
+func TestStatusErrorReasoningExhausted(t *testing.T) {
+	body := "{\"error\":{\"message\":\"OpenCode Go: an empty reply (the model answered nothing) - cut at its length, the whole output spent on reasoning (the request limit was 4096 tokens: raise max_tokens or ask for less reasoning)\",\"type\":\"api_error\"}}"
+	err := statusError(http.StatusBadGateway, []byte(body))
+	var perr *Error
+	if !asProviderError(err, &perr) {
+		t.Fatalf("err = %v, want *Error", err)
+	}
+	if perr.Kind != ErrEmptyOutput {
+		t.Fatalf("kind = %s, want %s", perr.Kind, ErrEmptyOutput)
+	}
+}
+
 func asProviderError(err error, target **Error) bool {
 	for err != nil {
 		if e, ok := err.(*Error); ok {

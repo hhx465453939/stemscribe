@@ -47,6 +47,15 @@ const (
 	ErrFormat   ErrKind = "LLM_BAD_FORMAT"
 	ErrContext  ErrKind = "LLM_CONTEXT_EXCEEDED"
 	ErrRefused  ErrKind = "LLM_REFUSED"
+	// ErrUpstream means the gateway reported a failure of the provider behind
+	// it (bad upstream credentials, model unavailable there). Retrying the same
+	// request cannot help, and calling it a network failure sends the user to
+	// debug the wrong layer (CHG-0025).
+	ErrUpstream ErrKind = "LLM_UPSTREAM"
+	// ErrEmptyOutput means the endpoint answered 2xx but produced no answer
+	// text: reasoning-only replies and finish_reason=length both land here.
+	// The polish layer retries once with a larger output budget.
+	ErrEmptyOutput ErrKind = "LLM_EMPTY_OUTPUT"
 )
 
 // Error carries a stable kind plus the provider's own message.
@@ -215,6 +224,145 @@ func (c *Client) ListModels(ctx context.Context) ([]string, error) {
 	return nil, &Error{Kind: ErrFormat, Message: "could not parse model list", Status: resp.StatusCode}
 }
 
+// ModelInfo is one model as the endpoint describes it.
+//
+// Gateways publish capability facts in /v1/models. Dropping them is how a model
+// with a 1M context and 384k output budget was stored as 131k/4096, after which
+// reasoning ate the whole output budget and the answer came back empty (CHG-0025).
+type ModelInfo struct {
+	ID            string
+	Display       string
+	ContextWindow int
+	MaxOutput     int
+	Vision        bool
+	Tools         bool
+	Reasoning     bool
+	Streaming     bool
+}
+
+// HasCaps reports whether the endpoint actually described this model, as opposed
+// to only listing its id. A bare id must not overwrite existing capability facts.
+func (m ModelInfo) HasCaps() bool {
+	return m.ContextWindow > 0 || m.MaxOutput > 0 || m.Reasoning || m.Vision || m.Tools
+}
+
+// ListModelsDetailed is ListModels plus the capability facts the endpoint
+// advertises. Fields the endpoint omits stay zero so the store can fall back to
+// conservative values for those alone instead of for the whole model.
+func (c *Client) ListModelsDetailed(ctx context.Context) ([]ModelInfo, error) {
+	if c.cfg.Kind == KindAnthropic {
+		// No public listing: the UI falls back to manual entry.
+		return nil, nil
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url("models"), nil)
+	if err != nil {
+		return nil, &Error{Kind: ErrNetwork, Message: "build request", Err: err}
+	}
+	c.applyHeaders(req)
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, wrapTransportError(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, &Error{Kind: ErrNetwork, Message: "read body", Err: err}
+	}
+	if err = statusError(resp.StatusCode, body); err != nil {
+		return nil, err
+	}
+
+	type rawModel struct {
+		ID              string   "json:\"id\""
+		Name            string   "json:\"name\""
+		DisplayName     string   "json:\"display_name\""
+		ContextWindow   int      "json:\"context_window\""
+		ContextLength   int      "json:\"context_length\""
+		MaxInput        int      "json:\"max_input_tokens\""
+		MaxOutput       int      "json:\"max_output_tokens\""
+		MaxCompletion   int      "json:\"max_completion_tokens\""
+		Reasoning       bool     "json:\"reasoning\""
+		ToolCall        bool     "json:\"tool_call\""
+		Modalities      struct {
+			Input []string "json:\"input\""
+		} "json:\"modalities\""
+		SupportedParams []string "json:\"supported_parameters\""
+	}
+
+	var envelope struct {
+		Data   []rawModel "json:\"data\""
+		Models []rawModel "json:\"models\""
+	}
+	if err = json.Unmarshal(body, &envelope); err != nil || (len(envelope.Data) == 0 && len(envelope.Models) == 0) {
+		var bare []rawModel
+		if bareErr := json.Unmarshal(body, &bare); bareErr != nil {
+			return nil, &Error{Kind: ErrFormat, Message: "could not parse model list", Status: resp.StatusCode}
+		}
+		envelope.Data = bare
+	}
+
+	all := make([]rawModel, 0, len(envelope.Data)+len(envelope.Models))
+	all = append(all, envelope.Data...)
+	all = append(all, envelope.Models...)
+
+	out := make([]ModelInfo, 0, len(all))
+	seen := make(map[string]struct{}, len(all))
+	for _, m := range all {
+		id := strings.TrimSpace(m.ID)
+		if id == "" {
+			id = strings.TrimSpace(m.Name)
+		}
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, ModelInfo{
+			ID:            id,
+			Display:       firstNonEmpty(m.DisplayName, m.Name, id),
+			ContextWindow: firstPositive(m.ContextWindow, m.ContextLength, m.MaxInput),
+			MaxOutput:     firstPositive(m.MaxOutput, m.MaxCompletion),
+			Vision:        containsString(m.Modalities.Input, "image"),
+			Tools:         m.ToolCall || containsString(m.SupportedParams, "tools"),
+			Reasoning:     m.Reasoning,
+			Streaming:     true,
+		})
+	}
+	return out, nil
+}
+
+func firstPositive(values ...int) int {
+	for _, v := range values {
+		if v > 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if trim := strings.TrimSpace(v); trim != "" {
+			return trim
+		}
+	}
+	return ""
+}
+
+func containsString(list []string, want string) bool {
+	for _, s := range list {
+		if strings.EqualFold(s, want) {
+			return true
+		}
+	}
+	return false
+}
+
 func dedupe(in []string) []string {
 	seen := make(map[string]struct{}, len(in))
 	out := in[:0]
@@ -292,9 +440,17 @@ func (c *Client) chatOpenAI(ctx context.Context, model string, msgs []Message, p
 	if !p.Stream {
 		var out struct {
 			Choices []struct {
-				Message Message `json:"message"`
+				Message struct {
+					Content          string `json:"content"`
+					ReasoningContent string `json:"reasoning_content"`
+				} `json:"message"`
+				FinishReason string `json:"finish_reason"`
 			} `json:"choices"`
 			Usage Usage `json:"usage"`
+			Error *struct {
+				Message string `json:"message"`
+				Type    string `json:"type"`
+			} `json:"error"`
 		}
 		body, readErr := io.ReadAll(resp.Body)
 		if readErr != nil {
@@ -303,11 +459,21 @@ func (c *Client) chatOpenAI(ctx context.Context, model string, msgs []Message, p
 		if err = json.Unmarshal(body, &out); err != nil {
 			return ChatResult{}, &Error{Kind: ErrFormat, Message: "parse completion", Err: err}
 		}
-		text := ""
-		if len(out.Choices) > 0 {
-			text = out.Choices[0].Message.Content
+		// Gateways in front of several providers sometimes answer 200 with an
+		// error object and no choices. Treating that as an empty success was how
+		// a "polished" file ended up 100% original text (CHG-0025).
+		if len(out.Choices) == 0 {
+			if out.Error != nil && out.Error.Message != "" {
+				return ChatResult{}, &Error{Kind: ErrUpstream, Message: out.Error.Message, Status: resp.StatusCode}
+			}
+			return ChatResult{}, &Error{Kind: ErrFormat, Message: "response has no choices", Status: resp.StatusCode}
 		}
-		if onDelta != nil && text != "" {
+		choice := out.Choices[0]
+		text := choice.Message.Content
+		if strings.TrimSpace(text) == "" {
+			return ChatResult{}, emptyOutputError(choice.FinishReason, choice.Message.ReasoningContent, resp.StatusCode)
+		}
+		if onDelta != nil {
 			onDelta(text)
 		}
 		return ChatResult{Text: text, Usage: out.Usage, Duration: time.Since(started), StatusCode: resp.StatusCode}, nil
@@ -370,7 +536,11 @@ func parseSSE(r io.Reader, onDelta func(string), started time.Time, status int) 
 		return ChatResult{}, wrapTransportError(err)
 	}
 
-	return ChatResult{Text: b.String(), Usage: usage, Streamed: true, Duration: time.Since(started), StatusCode: status}, nil
+	text := b.String()
+	if strings.TrimSpace(text) == "" {
+		return ChatResult{}, emptyOutputError("", "", status)
+	}
+	return ChatResult{Text: text, Usage: usage, Streamed: true, Duration: time.Since(started), StatusCode: status}, nil
 }
 
 type anthropicRequest struct {
@@ -452,7 +622,10 @@ func (c *Client) chatAnthropic(ctx context.Context, model string, msgs []Message
 		}
 	}
 	text := b.String()
-	if onDelta != nil && text != "" {
+	if strings.TrimSpace(text) == "" {
+		return ChatResult{}, emptyOutputError("", "", resp.StatusCode)
+	}
+	if onDelta != nil {
 		onDelta(text)
 	}
 	return ChatResult{
@@ -484,10 +657,81 @@ func statusError(status int, body []byte) error {
 		kind = ErrTimeout
 	case status == http.StatusBadRequest && looksLikeContextOverflow(snippet):
 		kind = ErrContext
+	case looksLikeReasoningExhausted(snippet):
+		// Gateways wrap "the model spent its whole budget on reasoning" as an
+		// api_error. It is recoverable by raising the output budget, so it must
+		// not be treated as an upstream outage (CHG-0025 AC-12).
+		kind = ErrEmptyOutput
+	case status == http.StatusPaymentRequired:
+		// 402 is the upstream provider's billing state, not a malformed request.
+		kind = ErrUpstream
+	case status >= 500 && looksLikeProviderError(snippet):
+		// The gateway is up; the provider it proxies is not. Retrying the same
+		// model on the same gateway only burns time (166 s in the reported run).
+		kind = ErrUpstream
+	case status >= 400 && looksLikeUpstreamError(snippet):
+		// Gateways forward provider-side refusals (quota, allowance, upstream
+		// sign-in) as 4xx with their own code in the body.
+		kind = ErrUpstream
+	case status >= 500:
+		kind = ErrNetwork
+	case status >= 400:
+		// Other client errors are request problems, not transport problems;
+		// retrying them cannot help either.
+		kind = ErrFormat
 	default:
 		kind = ErrNetwork
 	}
 	return &Error{Kind: kind, Message: snippet, Status: status}
+}
+
+// emptyOutputError reports a 2xx response that carried no answer text. The
+// reasoning token count is included because it is the difference between "the
+// endpoint is broken" and "this thinking model spent its whole budget thinking".
+func emptyOutputError(finishReason, reasoning string, status int) *Error {
+	detail := "empty content"
+	if finishReason != "" {
+		detail += ", finish_reason=" + finishReason
+	}
+	if n := len([]rune(reasoning)); n > 0 {
+		detail += fmt.Sprintf(", reasoning_content=%d chars", n)
+	}
+	return &Error{
+		Kind:    ErrEmptyOutput,
+		Message: detail + "; the model produced no answer text (use a non-reasoning model or raise max_tokens)",
+		Status:  status,
+	}
+}
+
+// looksLikeProviderError separates "the provider behind the gateway failed" from
+// "the network is down". Gateways put a structured error in the body; a bare 502
+// with an HTML page stays a network failure.
+func looksLikeProviderError(s string) bool {
+	l := strings.ToLower(s)
+	return strings.Contains(l, "\"error\"") ||
+		strings.Contains(l, "api_error") ||
+		strings.Contains(l, "upstream")
+}
+
+// looksLikeUpstreamError spots provider-side refusals forwarded as 4xx. It is
+// stricter than the 5xx check: a plain validation error must stay a request
+// error, while "insufficient balance" and "upstream" are not the caller's fault.
+func looksLikeUpstreamError(s string) bool {
+	l := strings.ToLower(s)
+	return strings.Contains(l, "api_error") ||
+		strings.Contains(l, "upstream") ||
+		strings.Contains(l, "insufficient") ||
+		strings.Contains(l, "quota") ||
+		strings.Contains(l, "balance") ||
+		strings.Contains(l, "allowance")
+}
+
+func looksLikeReasoningExhausted(s string) bool {
+	l := strings.ToLower(s)
+	if strings.Contains(l, "spent on reasoning") || strings.Contains(l, "answered nothing") {
+		return true
+	}
+	return strings.Contains(l, "reasoning") && strings.Contains(l, "max_tokens")
 }
 
 func looksLikeContextOverflow(s string) bool {
