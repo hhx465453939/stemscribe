@@ -73,6 +73,11 @@ type Result struct {
 // ErrEmptyInput is returned when there is nothing to polish.
 var ErrEmptyInput = errors.New("nothing to polish: the input has no text")
 
+// ErrNoUsableOutput is returned when every block failed to produce usable text.
+// Writing a "polished" file that is 100% original text would be a silent lie
+// (ADR-004), and the run layer needs a real error to record a warning (CHG-0025).
+var ErrNoUsableOutput = errors.New("polish produced no usable output")
+
 // sleep is replaceable in tests so retry backoff does not slow the suite.
 var sleep = time.Sleep
 
@@ -119,6 +124,11 @@ func BlockBudget(caps provider.Caps) int {
 	if budget > maxOut*2 {
 		budget = maxOut * 2
 	}
+	// A reasoning model spends the output budget on thinking before the answer;
+	// an oversized block then loses its tail anchors to truncation (CHG-0025).
+	if caps.ReasoningSupport && budget > reasoningBlockBudget {
+		budget = reasoningBlockBudget
+	}
 	return budget
 }
 
@@ -138,7 +148,10 @@ func polishAnchored(ctx context.Context, req Request, res Result, onProgress fun
 	total := len(chunks)
 	var out strings.Builder
 	var firstErr error
-	okBlocks := 0
+	// replaced counts transcript lines that actually came back polished. A block
+	// that lost every anchor still yields usable text for the others, so the
+	// failure test is "nothing was replaced", not "no block was perfect".
+	replaced := 0
 
 	for i, chunk := range chunks {
 		if err := ctx.Err(); err != nil {
@@ -160,14 +173,12 @@ func polishAnchored(ctx context.Context, req Request, res Result, onProgress fun
 			}
 			res.Degraded += len(chunk.Segments)
 		} else {
-			lines, degraded, invented := mergeChunk(chunk.Segments, text)
+			lines, degraded, invented, kept := mergeChunk(chunk.Segments, text)
 			res.Degraded += degraded
 			res.Invented += invented
+			replaced += kept
 			out.WriteString(strings.Join(lines, "\n"))
 			out.WriteString("\n")
-			if degraded == 0 {
-				okBlocks++
-			}
 		}
 		if onProgress != nil {
 			onProgress(i+1, total)
@@ -176,8 +187,11 @@ func polishAnchored(ctx context.Context, req Request, res Result, onProgress fun
 
 	// A total failure is a real error: writing a "polished" file that is 100%
 	// original text would be a silent lie. The caller records LLM_* and retries next run.
-	if okBlocks == 0 && firstErr != nil {
-		return res, firstErr
+	if replaced == 0 {
+		if firstErr != nil {
+			return res, firstErr
+		}
+		return res, fmt.Errorf("%w: %d block(s), no line came back polished", ErrNoUsableOutput, res.Blocks)
 	}
 	res.Markdown = renderAnchoredMarkdown(req.Title, res, out.String())
 	res.Elapsed = time.Since(started)
@@ -193,7 +207,7 @@ func polishPlain(ctx context.Context, req Request, res Result, onProgress func(d
 	total := len(blocks)
 	var out strings.Builder
 	var firstErr error
-	okBlocks := 0
+	replaced := 0
 
 	for i, block := range blocks {
 		if err := ctx.Err(); err != nil {
@@ -215,7 +229,7 @@ func polishPlain(ctx context.Context, req Request, res Result, onProgress func(d
 				cleaned = block
 				res.Degraded++
 			} else {
-				okBlocks++
+				replaced++
 			}
 			out.WriteString(cleaned)
 			out.WriteString("\n\n")
@@ -224,8 +238,11 @@ func polishPlain(ctx context.Context, req Request, res Result, onProgress func(d
 			onProgress(i+1, total)
 		}
 	}
-	if okBlocks == 0 && firstErr != nil {
-		return res, firstErr
+	if replaced == 0 {
+		if firstErr != nil {
+			return res, firstErr
+		}
+		return res, fmt.Errorf("%w: %d block(s), all empty", ErrNoUsableOutput, res.Blocks)
 	}
 	res.Markdown = renderPlainMarkdown(req.Title, res, strings.TrimSpace(out.String()))
 	res.Elapsed = time.Since(started)
@@ -238,7 +255,7 @@ func polishPlain(ctx context.Context, req Request, res Result, onProgress func(d
 // reorder or merge lines, and positional matching would attach the wrong text to
 // a timestamp. A missing anchor keeps the original line and counts as degraded;
 // an anchor the model invented is dropped and counted as invented.
-func mergeChunk(input []provider.Segment, output string) (lines []string, degraded, invented int) {
+func mergeChunk(input []provider.Segment, output string) (lines []string, degraded, invented, kept int) {
 	byAnchor := map[string]string{}
 	for _, line := range strings.Split(output, "\n") {
 		if anchor, text, ok := parseAnchoredLine(line); ok {
@@ -259,13 +276,14 @@ func mergeChunk(input []provider.Segment, output string) (lines []string, degrad
 			continue
 		}
 		lines = append(lines, "["+anchor+"] "+text)
+		kept++
 	}
 	for anchor := range byAnchor {
 		if !known[anchor] {
 			invented++
 		}
 	}
-	return lines, degraded, invented
+	return lines, degraded, invented, kept
 }
 
 // parseAnchoredLine accepts "[HH:MM:SS] text" and "- [HH:MM:SS] text" (models
@@ -316,6 +334,7 @@ func callWithRetry(ctx context.Context, req Request, system, body string, blockT
 	var lastErr error
 	attempts := 2
 	formatRetry := false
+	emptyRetried := false
 	for attempt := 0; attempt < attempts+1; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return "", provider.Usage{}, err
@@ -332,6 +351,14 @@ func callWithRetry(ctx context.Context, req Request, system, body string, blockT
 				msgs[0].Content = system + "\n\nIMPORTANT: return only the transcript lines, no prose."
 				continue
 			}
+			if pe.Kind == provider.ErrEmptyOutput && !emptyRetried {
+				// Reasoning-only answers mean the output budget was consumed before
+				// any answer text existed. Retrying the identical request would spend
+				// the same budget again, so raise it once instead.
+				emptyRetried = true
+				p.MaxTokens = raiseOutputBudget(p.MaxTokens, req.Caps)
+				continue
+			}
 			if pe.Retryable() && attempt < attempts-1 {
 				sleep(backoff(attempt))
 				continue
@@ -342,19 +369,70 @@ func callWithRetry(ctx context.Context, req Request, system, body string, blockT
 	return "", provider.Usage{}, lastErr
 }
 
+// Output budget constants.
+//
+// 256 was enough for an answer and not for the reasoning some models emit first;
+// the gateway reported at 4096 that "the whole output spent on reasoning". The
+// declared max_output_tokens (384k on a 1M-context model) is not a sensible
+// per-block budget either, so cap what we ask for (CHG-0025).
+const (
+	minOutputTokens  = 1024
+	// A 25-segment block at 16k was still cut off mid-answer: the model spent
+	// most of it on reasoning and the tail anchors never arrived. The endpoint
+	// declared 384k, so 64k is well inside the real limit (CHG-0025).
+	reasoningFloor   = 32768
+	maxOutputCeiling = 65536
+	// Oversized blocks are the other half of the same failure: keep a reasoning
+	// model's input small enough that its answer fits after the thinking.
+	reasoningBlockBudget = 8000
+)
+
+// endpointCeiling is the largest output budget worth sending.
+//
+// A missing limit, the conservative probe default, or an absurdly large declared
+// limit all resolve to maxOutputCeiling. Treating the probe default (4096) as a
+// hard cap made every retry ask for 4096 again, so the retry could never work.
+func endpointCeiling(caps provider.Caps) int {
+	declared := caps.MaxOutputTokens
+	conservative := provider.ConservativeDefaults().MaxOutputTokens
+	if declared <= 0 || declared == conservative || declared > maxOutputCeiling {
+		return maxOutputCeiling
+	}
+	if declared < minOutputTokens {
+		return minOutputTokens
+	}
+	return declared
+}
+
 func outputBudget(caps provider.Caps, blockTokens int) int {
-	maxOut := caps.MaxOutputTokens
-	if maxOut <= 0 {
-		maxOut = 4096
-	}
 	want := blockTokens * 2
-	if want < 256 {
-		want = 256
+	if want < minOutputTokens {
+		want = minOutputTokens
 	}
-	if want > maxOut {
-		want = maxOut
+	if caps.ReasoningSupport {
+		if want < reasoningFloor {
+			want = reasoningFloor
+		}
+		want *= 2
+	}
+	if limit := endpointCeiling(caps); want > limit {
+		want = limit
 	}
 	return want
+}
+
+// raiseOutputBudget doubles the budget for the one retry after an empty answer.
+// It deliberately ignores caps.MaxOutputTokens: the whole point is that the model
+// spent the declared budget on reasoning and needs more room for the answer.
+func raiseOutputBudget(cur int, _ provider.Caps) int {
+	next := cur * 2
+	if next < reasoningFloor {
+		next = reasoningFloor
+	}
+	if next > maxOutputCeiling {
+		next = maxOutputCeiling
+	}
+	return next
 }
 
 func backoff(attempt int) time.Duration {

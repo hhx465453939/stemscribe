@@ -115,8 +115,14 @@ func polishCode(err error) string {
 // stage.warn and continues without polish, because a missing key must not cost
 // the user a finished transcript (AGENTS.md rule 4).
 func buildPolisher(layout config.Layout, opts *PolishOptions, customPrompt string) (*polisherAdapter, string, string, error) {
-	if opts == nil || opts.ModelID == "" {
+	if opts == nil {
+		// Not requested: this is the only silent path, and it is not a downgrade.
 		return nil, "", "", nil
+	}
+	if opts.ModelID == "" {
+		// Requested but unusable. Returning nil here used to skip polish with only
+		// "disabled by settings", which hid the real cause (CHG-0025).
+		return nil, "", "", fmt.Errorf("polishing is enabled but no model is selected")
 	}
 	if opts.ProviderID == "" {
 		return nil, "", "", fmt.Errorf("no provider selected")

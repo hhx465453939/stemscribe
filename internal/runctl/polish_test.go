@@ -1,6 +1,11 @@
 package runctl
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/hhx465453939/stemscribe/internal/config"
+)
 
 func TestPolishHash(t *testing.T) {
 	base := polishHash("gw", "m1", "clean-transcript", "h1")
@@ -21,6 +26,29 @@ func TestPolishHash(t *testing.T) {
 	}
 	if base != polishHash("gw", "m1", "clean-transcript", "h1") {
 		t.Fatal("same inputs produced different hashes")
+	}
+}
+
+
+// CHG-0025 AC-07: "requested but no model" must not look like "not requested".
+func TestBuildPolisherMissingModel(t *testing.T) {
+	p, _, _, err := buildPolisher(config.Layout{}, &PolishOptions{ProviderID: "gw"}, "")
+	if err == nil {
+		t.Fatal("expected an error when polishing is requested without a model")
+	}
+	if p != nil {
+		t.Fatal("a half-configured polisher must not be returned")
+	}
+	if !strings.Contains(err.Error(), "no model") {
+		t.Fatalf("error = %q, want it to name the missing model", err)
+	}
+}
+
+// Not requested is still a silent no-op: the user did not ask for polish.
+func TestBuildPolisherNotRequested(t *testing.T) {
+	p, label, prompt, err := buildPolisher(config.Layout{}, nil, "")
+	if err != nil || p != nil || label != "" || prompt != "" {
+		t.Fatalf("nil options: p=%v label=%q prompt=%q err=%v", p, label, prompt, err)
 	}
 }
 

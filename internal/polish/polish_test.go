@@ -2,6 +2,7 @@ package polish
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -141,6 +142,95 @@ func TestPlainModeHasNoAnchors(t *testing.T) {
 	}
 	if !strings.Contains(res.Markdown, "第一段") {
 		t.Fatal("plain mode lost the text")
+	}
+}
+
+
+// sequenceChat answers differently on each call so retry behaviour is provable.
+type sequenceChat struct {
+	replies []string
+	errs    []error
+	budgets []int
+	calls   int
+}
+
+func (s *sequenceChat) Chat(_ context.Context, _ string, _ []provider.Message, p provider.Params, _ func(string)) (provider.ChatResult, error) {
+	s.calls++
+	s.budgets = append(s.budgets, p.MaxTokens)
+	i := s.calls - 1
+	if i < len(s.errs) && s.errs[i] != nil {
+		return provider.ChatResult{}, s.errs[i]
+	}
+	if len(s.replies) > 0 {
+		next := s.replies[0]
+		s.replies = s.replies[1:]
+		return provider.ChatResult{Text: next}, nil
+	}
+	return provider.ChatResult{}, nil
+}
+
+// CHG-0025 AC-05: a reasoning-only answer is retried once with a bigger budget.
+func TestEmptyOutputRetryRaisesBudget(t *testing.T) {
+	f := &sequenceChat{
+		errs:    []error{&provider.Error{Kind: provider.ErrEmptyOutput, Message: "empty content, finish_reason=length"}},
+		replies: []string{"[00:00:00] 润色后的第一句"},
+	}
+	caps := provider.Caps{ContextWindow: 131072, MaxOutputTokens: 4096}
+	res, err := Polish(context.Background(), Request{
+		Model: "m", Client: f, Caps: caps, Segments: segs(1),
+	}, nil)
+	if err != nil {
+		t.Fatalf("Polish: %v", err)
+	}
+	if f.calls != 2 {
+		t.Fatalf("calls = %d, want 2 (one empty, one raised retry)", f.calls)
+	}
+	if len(f.budgets) != 2 || f.budgets[1] <= f.budgets[0] {
+		t.Fatalf("budgets = %v, retry must ask for more output", f.budgets)
+	}
+	if res.Degraded != 0 {
+		t.Fatalf("degraded = %d, want 0", res.Degraded)
+	}
+}
+
+// CHG-0025 AC-06: all-empty output is a failure, not a "polished" file that is
+// 100% original text.
+func TestAllBlocksEmptyFails(t *testing.T) {
+	f := &sequenceChat{replies: []string{""}}
+	res, err := Polish(context.Background(), Request{
+		Model: "m", Client: f, Caps: provider.ConservativeDefaults(), Segments: segs(2),
+	}, nil)
+	if err == nil {
+		t.Fatal("expected an error when every block produced no text")
+	}
+	if !errors.Is(err, ErrNoUsableOutput) {
+		t.Fatalf("err = %v, want ErrNoUsableOutput", err)
+	}
+	if res.Markdown != "" {
+		t.Fatalf("must not render a document, got %q", res.Markdown)
+	}
+}
+
+// CHG-0025: plain mode has the same rule.
+func TestAllBlocksEmptyFailsPlain(t *testing.T) {
+	f := &sequenceChat{replies: []string{"   "}}
+	_, err := Polish(context.Background(), Request{
+		Model: "m", Client: f, Caps: provider.ConservativeDefaults(), Text: "第一段。",
+	}, nil)
+	if !errors.Is(err, ErrNoUsableOutput) {
+		t.Fatalf("err = %v, want ErrNoUsableOutput", err)
+	}
+}
+
+// CHG-0025: a reasoning-capable model gets a larger starting budget.
+func TestOutputBudgetReasoningFloor(t *testing.T) {
+	plain := outputBudget(provider.Caps{ContextWindow: 131072, MaxOutputTokens: 4096}, 10)
+	reasoning := outputBudget(provider.Caps{ContextWindow: 131072, MaxOutputTokens: 4096, ReasoningSupport: true}, 10)
+	if plain < minOutputTokens {
+		t.Fatalf("plain budget = %d, want >= %d", plain, minOutputTokens)
+	}
+	if reasoning <= plain {
+		t.Fatalf("reasoning budget = %d, want > %d", reasoning, plain)
 	}
 }
 
