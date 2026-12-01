@@ -22,7 +22,10 @@ func cmdRun(args []string) int {
 	workdir := fs.String("workdir", "", "work directory (default: workdir next to the executable)")
 	title := fs.String("title", "", "display title for the bundle")
 	noSeparate := fs.Bool("no-separate", false, "skip vocal separation")
-	noPolish := fs.Bool("no-polish", false, "skip LLM polishing (default: already skipped)")
+	noPolish := fs.Bool("no-polish", false, "force polishing off even when --polish is given")
+	polish := fs.Bool("polish", false, "run the optional LLM polish stage (needs a provider and model)")
+	polishProvider := fs.String("polish-provider", "", "provider id (default: the one saved on the Settings page)")
+	polishModel := fs.String("polish-model", "", "model id (default: the one saved on the Settings page)")
 	durationMS := fs.Int("duration-ms", 30000, "synthetic duration used by the smoke engine")
 	engineName := fs.String("engine", "auto", "engine: auto (real whisper.cpp) | synthetic (test double)")
 	modelFlag := fs.String("model", "", "model id from the registry (default: from settings)")
@@ -74,7 +77,13 @@ func cmdRun(args []string) int {
 		fmt.Fprintln(os.Stderr, "run: --input must be a file, not a directory")
 		return 2
 	}
-	_ = *noPolish // polishing requires a provider; it is opt-in and never implicit
+	// Polishing stays opt-in on the command line: transcript text may leave the
+	// machine only when the user asked for it (AGENTS.md security). The saved
+	// provider/model are defaults, not a switch -- a bare `run` must stay local.
+	polishOpts, polishCode := cliPolishOptions(*polish, *noPolish, *polishProvider, *polishModel, *workdir)
+	if polishCode != 0 {
+		return polishCode
+	}
 
 	// Start from the engine defaults and apply only what the user asked for. The
 	// zero struct is not a safe baseline: it reads as flash-attention off among
@@ -144,6 +153,7 @@ func cmdRun(args []string) int {
 			BatchSize: *batch, FP16: *fp16,
 		},
 		ExportStems: splitCSV(*keepStems),
+		Polish:      polishOpts,
 		Engine:      *engineName,
 		DurationMS:  *durationMS,
 		Params:      params,
@@ -161,6 +171,35 @@ func cmdRun(args []string) int {
 
 func loadSettings(wd string) (config.Settings, config.Layout, error) {
 	return runctl.LoadSettings(wd)
+}
+
+// cliPolishOptions resolves --polish into run options.
+//
+// A missing model is an error, not a silent skip: "I asked for polish and got a
+// transcript-only bundle with no explanation" is exactly the failure CHG-0025
+// exists to remove. --no-polish wins, so scripts can pin the local-only path.
+func cliPolishOptions(on, off bool, providerID, modelID, workdir string) (*runctl.PolishOptions, int) {
+	if off || !on {
+		return nil, 0
+	}
+	if providerID == "" || modelID == "" {
+		settings, _, err := loadSettings(workdir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "run: read settings for polish defaults: %v\n", err)
+			return nil, 1
+		}
+		if providerID == "" {
+			providerID = settings.Stages.PolishProvider
+		}
+		if modelID == "" {
+			modelID = settings.Stages.PolishModel
+		}
+	}
+	if strings.TrimSpace(modelID) == "" {
+		fmt.Fprintln(os.Stderr, "run: --polish needs a model; pass --polish-model or save one on the Settings page")
+		return nil, 2
+	}
+	return &runctl.PolishOptions{ProviderID: providerID, ModelID: modelID}, 0
 }
 
 // cmdProbe reports hardware and the backend that would be selected.
