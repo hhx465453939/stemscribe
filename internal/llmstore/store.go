@@ -315,28 +315,42 @@ func (s *Store) AddModel(providerID, modelID, display string) (View, error) {
 // existing models keep params/caps/selection, new ones get conservative
 // defaults, and models the endpoint stopped listing are marked stale (never
 // deleted, because that would silently lose a user's manual changes).
-func MergeModels(existing []provider.Model, ids []string) []provider.Model {
+func MergeModels(existing []provider.Model, infos []provider.ModelInfo) []provider.Model {
 	byID := make(map[string]provider.Model, len(existing))
 	for _, m := range existing {
 		byID[m.ID] = m
 	}
-	seen := make(map[string]bool, len(ids))
-	out := make([]provider.Model, 0, len(ids)+len(existing))
-	for _, id := range ids {
-		id = strings.TrimSpace(id)
+	seen := make(map[string]bool, len(infos))
+	out := make([]provider.Model, 0, len(infos)+len(existing))
+	for _, info := range infos {
+		id := strings.TrimSpace(info.ID)
 		if id == "" || seen[id] {
 			continue
 		}
 		seen[id] = true
 		if m, ok := byID[id]; ok {
 			m.Stale = false
+			// Caps that came from the endpoint are the endpoint's facts and must
+			// follow it. Keeping the old value is how every existing model stayed
+			// at the 4096 probe default even after a refresh (CHG-0025 AC-11).
+			// Manual caps are a user decision and are never overwritten.
+			if m.CapsSource != provider.CapsManual && info.HasCaps() {
+				m.Caps = capsFromEndpoint(info)
+				if m.CapsSource == "" {
+					m.CapsSource = provider.CapsProbe
+				}
+			}
 			out = append(out, m)
 			continue
 		}
-		caps := provider.ConservativeDefaults()
+		caps := capsFromEndpoint(info)
+		display := strings.TrimSpace(info.Display)
+		if display == "" {
+			display = id
+		}
 		out = append(out, provider.Model{
 			ID:         id,
-			Display:    id,
+			Display:    display,
 			Caps:       caps,
 			CapsSource: provider.CapsProbe,
 			Params:     provider.DefaultParams(caps),
@@ -351,6 +365,27 @@ func MergeModels(existing []provider.Model, ids []string) []provider.Model {
 		out = append(out, m)
 	}
 	return out
+}
+
+// capsFromEndpoint turns the endpoint's advertised facts into a capability
+// matrix, falling back to conservative values only for what it did not send.
+//
+// This is the difference between "a 1M-context, 384k-output reasoning model" and
+// "131k/4096": the latter made every polish retry ask for 4096 tokens, all of
+// which the model spent on reasoning before producing any answer (CHG-0025).
+func capsFromEndpoint(info provider.ModelInfo) provider.Caps {
+	caps := provider.ConservativeDefaults()
+	if info.ContextWindow > 0 {
+		caps.ContextWindow = info.ContextWindow
+	}
+	if info.MaxOutput > 0 {
+		caps.MaxOutputTokens = info.MaxOutput
+	}
+	caps.Vision = info.Vision
+	caps.Tools = info.Tools
+	caps.ReasoningSupport = info.Reasoning
+	caps.Streaming = info.Streaming || caps.Streaming
+	return caps
 }
 
 // ReplaceModels stores a refresh result. Exported for the service and tests.

@@ -105,11 +105,11 @@ func (s *Service) Refresh(ctx context.Context, id string) (View, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	ids, err := client.ListModels(ctx)
+	infos, err := client.ListModelsDetailed(ctx)
 	if err != nil {
 		return View{}, err
 	}
-	return s.store.ReplaceModels(id, MergeModels(p.Models, ids))
+	return s.store.ReplaceModels(id, MergeModels(p.Models, infos))
 }
 
 // Selectable returns the models a run may use: selected and not stale.

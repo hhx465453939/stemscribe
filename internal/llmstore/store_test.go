@@ -72,7 +72,7 @@ func TestSaveKeepsModelsAndSecret(t *testing.T) {
 	if _, err := st.Upsert(Provider{ID: "gw", BaseURL: "http://x/v1", Enabled: true}, strPtr("k2")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.ReplaceModels("gw", MergeModels(nil, []string{"a", "b"})); err != nil {
+	if _, err := st.ReplaceModels("gw", MergeModels(nil, []provider.ModelInfo{{ID: "a"}, {ID: "b"}})); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.SetSelected("gw", []string{"b"}); err != nil {
@@ -107,7 +107,11 @@ func TestMergeModelsRules(t *testing.T) {
 			Params: provider.Params{Temperature: 0.7, MaxTokens: 4096}},
 		{ID: "gone", Selected: true},
 	}
-	got := MergeModels(existing, []string{"keep", "new", "new"})
+	got := MergeModels(existing, []provider.ModelInfo{
+		{ID: "keep"},
+		{ID: "new", Display: "New Model", ContextWindow: 1000000, MaxOutput: 384000, Reasoning: true},
+		{ID: "new"},
+	})
 
 	if len(got) != 3 {
 		t.Fatalf("len = %d, want 3 (deduped live + stale)", len(got))
@@ -119,13 +123,62 @@ func TestMergeModelsRules(t *testing.T) {
 		t.Fatalf("existing params lost: %+v", got[0].Params)
 	}
 	if got[1].ID != "new" || got[1].Selected || got[1].CapsSource != provider.CapsProbe {
-		t.Fatalf("new model should be conservative and unselected: %+v", got[1])
+		t.Fatalf("new model should be probe-sourced and unselected: %+v", got[1])
+	}
+	if got[1].Caps.ContextWindow != 1000000 || got[1].Caps.MaxOutputTokens != 384000 || !got[1].Caps.ReasoningSupport {
+		t.Fatalf("endpoint caps were dropped: %+v", got[1].Caps)
+	}
+	if got[1].Display != "New Model" {
+		t.Fatalf("endpoint display name lost: %+v", got[1])
 	}
 	if got[2].ID != "gone" || !got[2].Stale {
 		t.Fatalf("missing model should be marked stale, not deleted: %+v", got[2])
 	}
 	if !got[2].Selected {
 		t.Fatal("stale model should keep its selection so re-adding it restores the allow-list")
+	}
+}
+
+
+// CHG-0025 AC-11: a refresh must correct probe-sourced caps, not keep stale ones.
+func TestMergeModelsRefreshesProbeCaps(t *testing.T) {
+	existing := []provider.Model{{
+		ID: "opencode-go/ds", Caps: provider.Caps{ContextWindow: 131072, MaxOutputTokens: 4096},
+		CapsSource: provider.CapsProbe, Selected: true,
+	}}
+	got := MergeModels(existing, []provider.ModelInfo{{
+		ID: "opencode-go/ds", ContextWindow: 1000000, MaxOutput: 384000, Reasoning: true,
+	}})
+	if len(got) != 1 {
+		t.Fatalf("len = %d, want 1", len(got))
+	}
+	if got[0].Caps.ContextWindow != 1000000 || got[0].Caps.MaxOutputTokens != 384000 || !got[0].Caps.ReasoningSupport {
+		t.Fatalf("probe caps not refreshed: %+v", got[0].Caps)
+	}
+	if got[0].CapsSource != provider.CapsProbe || !got[0].Selected {
+		t.Fatalf("refresh must keep source/selection: %+v", got[0])
+	}
+}
+
+// Manual caps are a user decision: refresh must not overwrite them.
+func TestMergeModelsKeepsManualCaps(t *testing.T) {
+	existing := []provider.Model{{
+		ID: "m", Caps: provider.Caps{ContextWindow: 200000}, CapsSource: provider.CapsManual,
+	}}
+	got := MergeModels(existing, []provider.ModelInfo{{ID: "m", ContextWindow: 1000000, MaxOutput: 384000}})
+	if got[0].Caps.ContextWindow != 200000 {
+		t.Fatalf("manual caps overwritten: %+v", got[0].Caps)
+	}
+}
+
+// A listing with only ids must not clobber capability facts.
+func TestMergeModelsBareIDKeepsCaps(t *testing.T) {
+	existing := []provider.Model{{
+		ID: "m", Caps: provider.Caps{ContextWindow: 262144}, CapsSource: provider.CapsProbe,
+	}}
+	got := MergeModels(existing, []provider.ModelInfo{{ID: "m"}})
+	if got[0].Caps.ContextWindow != 262144 {
+		t.Fatalf("bare id overwrote caps: %+v", got[0].Caps)
 	}
 }
 
