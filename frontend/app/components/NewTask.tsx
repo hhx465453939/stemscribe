@@ -922,13 +922,22 @@ export function NewTask() {
                     {item.warnings && item.warnings.length > 0 ? (
                       <div className="mono" style={{ color: "var(--text-1)" }}>
                         {item.warnings
-                          .map((code) =>
-                            code === "MODEL_SUBSTITUTED"
-                              ? t("warn.modelSubstituted")
-                              : code === "TRANSCRIPT_INCOMPLETE"
-                                ? t("warn.transcriptIncomplete")
-                                : code,
-                          )
+                          .map((code) => {
+                            switch (code) {
+                              case "MODEL_SUBSTITUTED":
+                                return t("warn.modelSubstituted");
+                              case "TRANSCRIPT_INCOMPLETE":
+                                return t("warn.transcriptIncomplete");
+                              case "LLM_UPSTREAM":
+                                return t("warn.llmUpstream");
+                              case "LLM_EMPTY_OUTPUT":
+                                return t("warn.llmEmptyOutput");
+                              case "LLM_NOT_CONFIGURED":
+                                return t("warn.llmNotConfigured");
+                              default:
+                                return code;
+                            }
+                          })
                           .join(" · ")}
                       </div>
                     ) : null}
