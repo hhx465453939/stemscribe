@@ -183,7 +183,13 @@ prompts/
 | `LLM_CONTEXT_EXCEEDED` | 上下文超限 | 自动分块（§7） |
 | `LLM_BAD_FORMAT` | 返回非法 JSON/结构 | 重试 1 次（提高约束提示）；再失败则本块降级原文 |
 | `LLM_REFUSED` | 模型拒答 | 不重试；标 `skipped`；逐字稿仍可用 |
-| `LLM_NETWORK` | 连接失败 | 重试 2 次 |
+| `LLM_UPSTREAM` | 网关把 5xx（或 200 响应体里的 `error`）透传回来：上游 provider 认证/额度/模型不可用 | **不重试**（重试同一请求无意义）；保留原话；提示换模型或检查该 provider 登录 |
+| `LLM_EMPTY_OUTPUT` | 2xx 但没有正文：`content` 为空、`reasoning_content` 非空或 `finish_reason=length` | 自动把 `max_tokens` 翻倍重试 1 次；仍空则本块失败，不写「全原文」的 polished.md |
+| `LLM_NETWORK` | 连接失败，或**裸** 5xx（无结构化错误体） | 重试 2 次 |
+
+> 2026-11-30 起（CHG-0025）：5xx 带 `{"error":…}` 归 `LLM_UPSTREAM` 且不再重试；
+> 空正文归 `LLM_EMPTY_OUTPUT`，由润色层提额重试。此前两者分别被误报为
+> `LLM_NETWORK` 与「成功但全原文」，实测一次 run 白等 166 秒且没有产物。
 
 **铁律**：润色是增值层，任何 `LLM_*` 失败都不得导致整集失败（见 `PIPELINE.md` §6）。
 
